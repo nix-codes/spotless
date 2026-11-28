@@ -13,7 +13,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 use librespot_oauth::{OAuthClient, OAuthClientBuilder, OAuthToken};
@@ -42,7 +42,10 @@ pub struct WebApi {
     /// Where the refresh token is kept.
     path: PathBuf,
     refresh_token: Option<String>,
-    access: Option<(String, Instant)>,
+    /// The access token and when it expires, on the wall clock: the
+    /// monotonic one stops while a phone sleeps, and a token kept by it
+    /// would look fresh hours after Spotify stopped taking it.
+    access: Option<(String, SystemTime)>,
     http: reqwest::Client,
 }
 
@@ -151,41 +154,50 @@ impl WebApi {
     }
 
     async fn search_for(&mut self, query: &[(&str, &str)]) -> Result<Value> {
-        let token = self.access_token().await?;
-        let response = self
-            .http
-            .get("https://api.spotify.com/v1/search")
-            .query(query)
-            .bearer_auth(token)
-            .send()
-            .await
-            .context("Spotify can't be reached")?;
-        let status = response.status();
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            let wait = response
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok());
-            bail!(match wait {
-                Some(seconds) => format!("Spotify is busy. Try again in {seconds} s."),
-                None => "Spotify is busy. Try again shortly.".into(),
-            });
+        // A token Spotify no longer takes is renewed and the search sent
+        // once more.
+        let mut renewed = false;
+        loop {
+            let token = self.access_token().await?;
+            let response = self
+                .http
+                .get("https://api.spotify.com/v1/search")
+                .query(query)
+                .bearer_auth(token)
+                .send()
+                .await
+                .context("Spotify can't be reached")?;
+            let status = response.status();
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                let wait = response
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok());
+                bail!(match wait {
+                    Some(seconds) => format!("Spotify is busy. Try again in {seconds} s."),
+                    None => "Spotify is busy. Try again shortly.".into(),
+                });
+            }
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                self.access = None;
+                if !renewed {
+                    renewed = true;
+                    continue;
+                }
+            }
+            let body: Value = response.json().await.unwrap_or_default();
+            if !status.is_success() {
+                let message = body["error"]["message"].as_str().unwrap_or("no message");
+                bail!("search failed: HTTP {status}: {message}");
+            }
+            return Ok(body);
         }
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            self.access = None;
-        }
-        let body: Value = response.json().await.unwrap_or_default();
-        if !status.is_success() {
-            let message = body["error"]["message"].as_str().unwrap_or("no message");
-            bail!("search failed: HTTP {status}: {message}");
-        }
-        Ok(body)
     }
 
     async fn access_token(&mut self) -> Result<String> {
         if let Some((token, expires)) = &self.access
-            && *expires > Instant::now() + Duration::from_secs(60)
+            && *expires > SystemTime::now() + Duration::from_secs(60)
         {
             return Ok(token.clone());
         }
@@ -226,7 +238,8 @@ impl WebApi {
     }
 
     pub fn keep(&mut self, token: OAuthToken) -> Result<()> {
-        self.access = Some((token.access_token, token.expires_at));
+        let left = token.expires_at.saturating_duration_since(Instant::now());
+        self.access = Some((token.access_token, SystemTime::now() + left));
         // A refresh may not rotate the refresh token: Spotify then sends
         // none, which librespot reports as empty. The old one stays valid.
         if token.refresh_token.is_empty() {
@@ -480,6 +493,17 @@ mod tests {
         // A file saved empty by the old bug counts as not approved.
         std::fs::write(&path, br#"{"refresh_token":""}"#).unwrap();
         assert!(!WebApi::new("id".into(), path).signed_in());
+    }
+
+    #[test]
+    fn a_kept_token_expires_by_the_wall_clock() {
+        let path = std::env::temp_dir().join(format!("spotless-webapi-wall-{}", std::process::id()));
+        let mut web = WebApi::new("id".into(), path.clone());
+        web.keep(token("")).unwrap();
+        let (_, expires) = web.access.clone().unwrap();
+        let left = expires.duration_since(SystemTime::now()).unwrap();
+        assert!(left > Duration::from_secs(3590) && left <= Duration::from_secs(3600));
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
