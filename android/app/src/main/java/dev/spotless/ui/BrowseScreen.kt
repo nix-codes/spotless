@@ -381,7 +381,7 @@ private fun LazyListScope.artist(core: Core, page: ArtistPage) {
         ArtistPage.Loading -> note("Reading the discography…")
         is ArtistPage.Failed -> note(page.message)
         is ArtistPage.Ready -> {
-            if (core.browse.similar && page.similarOffered) {
+            if (core.browse.similar) {
                 similar(core, page.similar)
                 return
             }
@@ -488,13 +488,13 @@ private fun PlaylistBar(core: Core, page: BrowsePage.Playlist) {
     }
 }
 
-/** Artists Last.fm's listeners play alongside this one; tap opens one. */
+/** Artists ListenBrainz's listeners play alongside this one; tap opens one. */
 private fun LazyListScope.similar(core: Core, similar: SimilarArtists) {
     when (similar) {
-        SimilarArtists.NotRead, SimilarArtists.Loading -> note("Asking Last.fm…")
+        SimilarArtists.NotRead, SimilarArtists.Loading -> note("Asking MusicBrainz and ListenBrainz…")
         is SimilarArtists.Failed -> note(similar.message)
         is SimilarArtists.Ready -> {
-            if (similar.names.isEmpty()) note("Last.fm knows no artists like this one.")
+            if (similar.names.isEmpty()) note("ListenBrainz knows no artists like this one.")
             items(similar.names, key = { "similar:$it" }) { name ->
                 Row(
                     Modifier
@@ -513,7 +513,7 @@ private fun LazyListScope.similar(core: Core, similar: SimilarArtists) {
                 }
             }
             if (similar.names.isNotEmpty()) {
-                note("From Last.fm: what its listeners play alongside this artist.")
+                note("From ListenBrainz: what its listeners play alongside this artist.")
             }
         }
     }
@@ -524,7 +524,7 @@ private fun LazyListScope.similar(core: Core, similar: SimilarArtists) {
 private fun ArtistBar(core: Core, page: BrowsePage.Artist) {
     val ready = page.page as? ArtistPage.Ready
     val counts = ready?.counts
-    val similar = core.browse.similar && ready?.similarOffered == true
+    val similar = core.browse.similar && ready != null
     val popular = core.browse.popular
     val tabs = listOf(
         ReleaseTab.ALL to ("ALL" to counts?.all),
@@ -551,7 +551,7 @@ private fun ArtistBar(core: Core, page: BrowsePage.Artist) {
             if (ready?.popular?.isNotEmpty() == true || popular) {
                 TextButton("POPULAR", { core.apply(Action.ShowPopular) }, on = popular)
             }
-            if (ready?.similarOffered == true) {
+            if (ready != null) {
                 TextButton("SIMILAR", { core.apply(Action.ShowSimilar(ready.artist)) }, on = similar)
             }
             Box(Modifier.weight(1f))

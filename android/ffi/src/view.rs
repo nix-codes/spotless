@@ -1,7 +1,7 @@
 //! What the screens show, read off the controller's state as plain records.
 
 use spotless_core::browse::{self as core_browse, Find, Loadable, Page};
-use spotless_core::lastfm::{self, LastFmStatus};
+use spotless_core::lastfm::LastFmStatus;
 use spotless_core::listenbrainz::{ListenBrainzStatus, LovedSong as CoreLovedSong};
 use spotless_core::model::catalog::{self, ReleaseGroup as CoreGroup, ReleaseTab as CoreTab};
 use spotless_core::model::{
@@ -796,7 +796,7 @@ pub struct TabCounts {
     pub appears_on: u32,
 }
 
-/// Artists like the page's, from Last.fm.
+/// Artists like the page's, from ListenBrainz.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum SimilarArtists {
     /// Not asked for yet (SIMILAR not opened).
@@ -828,8 +828,6 @@ pub enum ArtistPage {
         popular_ranks: Vec<u32>,
         /// What ADD ALL adds: what the page shows.
         add_all: AddAll,
-        /// SIMILAR is offered: a Last.fm API key is saved.
-        similar_offered: bool,
         similar: SimilarArtists,
     },
     Failed {
@@ -1220,8 +1218,6 @@ pub(crate) fn browse(state: &State) -> BrowseView {
                         },
                         releases: shown,
                         unread: count(unread),
-                        similar_offered: lastfm::is_key(&state.lastfm.api_key)
-                            || browse.similar_artists.contains_key(uri),
                         similar: match browse.similar_artists.get(uri) {
                             None => SimilarArtists::NotRead,
                             Some(Loadable::Loading) => SimilarArtists::Loading,
