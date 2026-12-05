@@ -39,6 +39,7 @@ internal! {
     mod controller;
     mod images;
     mod mega;
+    mod musicbrainz;
     mod paths;
     mod phosphor;
     mod store;

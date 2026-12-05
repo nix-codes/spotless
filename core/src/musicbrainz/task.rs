@@ -1,0 +1,254 @@
+//! The lookup task: reads the songs' ISRCs from Spotify and asks
+//! MusicBrainz about them at its pace, by the rules in `lookups.rs`,
+//! keeping what it learns in `musicbrainz.json`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use librespot_core::session::Session;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use super::api;
+use super::cache::{Cache, Entry};
+use super::lookups::{Lookups, Next};
+use crate::model::SongUri;
+use crate::paths::Paths;
+use crate::spotify::catalog;
+
+/// How long what was learnt may wait to be saved while lookups go on.
+const SAVE_EVERY: Duration = Duration::from_secs(30);
+/// Refusals in a row the log tells of: MusicBrainz sheds some requests
+/// when busy, each answered on the next try, and those aren't news.
+const REFUSALS_TOLD: u32 = 5;
+
+/// Songs' recordings found, by the songs' URIs: all of them at the start,
+/// then each as it's found.
+pub type Notify = Arc<dyn Fn(Vec<(SongUri, String)>) + Send + Sync>;
+
+enum Message {
+    Want(Vec<SongUri>),
+    Session(Option<Session>),
+}
+
+/// The handle the backend feeds.
+#[derive(Clone)]
+pub struct MusicBrainz {
+    sender: UnboundedSender<Message>,
+}
+
+impl MusicBrainz {
+    /// Looks these songs up, in order, instead of those asked for before;
+    /// those looked up already are skipped, and only Spotify songs are
+    /// looked up for now (by their ISRC).
+    pub fn want(&self, songs: Vec<SongUri>) {
+        let _ = self.sender.send(Message::Want(songs));
+    }
+
+    /// The session to read the songs' ISRCs on, or none.
+    pub fn session(&self, session: Option<Session>) {
+        let _ = self.sender.send(Message::Session(session));
+    }
+}
+
+/// Must be called on the tokio runtime.
+pub fn start(paths: &Paths, notify: Notify) -> MusicBrainz {
+    let (sender, receiver) = unbounded_channel();
+    let task = Task {
+        cache: Cache::load(paths),
+        lookups: Lookups::default(),
+        session: None,
+        http: reqwest::Client::new(),
+        saved: Instant::now(),
+        refused: 0,
+        tally: Tally::default(),
+        notify,
+    };
+    tokio::spawn(task.run(receiver));
+    MusicBrainz { sender }
+}
+
+struct Task {
+    cache: Cache,
+    lookups: Lookups,
+    session: Option<Session>,
+    http: reqwest::Client,
+    /// When the cache was last saved.
+    saved: Instant,
+    /// Requests MusicBrainz refused in a row, up to now.
+    refused: u32,
+    /// What the lookups gave since the songs left were last none.
+    tally: Tally,
+    notify: Notify,
+}
+
+/// What the lookups gave, for the log once no song is left.
+#[derive(Default)]
+struct Tally {
+    found: usize,
+    not_found: usize,
+    unclear: usize,
+    refused: usize,
+}
+
+impl Task {
+    async fn run(mut self, mut receiver: UnboundedReceiver<Message>) {
+        (self.notify)(self.cache.recordings());
+        loop {
+            let next = self.lookups.next(Instant::now());
+            let due = match &next {
+                Next::Ask(_, at) => Some(tokio::time::Instant::from_std(*at)),
+                Next::Idle => None,
+            };
+            tokio::select! {
+                message = receiver.recv() => match message {
+                    Some(Message::Want(songs)) => self.want(songs).await,
+                    Some(Message::Session(session)) => {
+                        self.session = session;
+                        self.read_isrcs().await;
+                    }
+                    None => break,
+                },
+                () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)),
+                    if due.is_some() =>
+                {
+                    if let Next::Ask(isrc, _) = next {
+                        self.ask(&isrc).await;
+                    }
+                }
+            }
+        }
+        if self.cache.changed() {
+            self.cache.save();
+        }
+    }
+
+    async fn want(&mut self, songs: Vec<SongUri>) {
+        let today = unix_now();
+        let songs: Vec<SongUri> = songs
+            .into_iter()
+            .filter(|song| song.is_spotify() && self.cache.due(song, today))
+            .collect();
+        if !songs.is_empty() {
+            log::info!("MusicBrainz: {} songs to look up", songs.len());
+        }
+        self.lookups.want(songs);
+        self.read_isrcs().await;
+    }
+
+    /// Reads the ISRCs of the songs wanted that haven't theirs yet, if
+    /// signed in; songs without one are not found.
+    async fn read_isrcs(&mut self) {
+        let Some(session) = &self.session else { return };
+        let asked = self.lookups.without_isrc();
+        if asked.is_empty() {
+            return;
+        }
+        let read = match catalog::isrcs(session, &asked).await {
+            Ok(read) => read,
+            Err(error) => {
+                log::info!("MusicBrainz: songs' ISRCs unread: {error:#}");
+                return;
+            }
+        };
+        let read: HashMap<SongUri, Option<String>> = read
+            .into_iter()
+            .map(|(song, isrc)| (song, isrc.as_deref().and_then(api::isrc)))
+            .collect();
+        let today = unix_now();
+        for song in self.lookups.isrcs_read(&asked, read) {
+            log::debug!("MusicBrainz: {song} has no ISRC");
+            self.tally.not_found += 1;
+            self.cache.insert(song, Entry::NotFound { date: today });
+        }
+        self.tell_when_done();
+        self.save_now_and_then();
+    }
+
+    async fn ask(&mut self, isrc: &str) {
+        let answer = api::by_isrc(&self.http, isrc).await;
+        let found = match &answer {
+            Ok(recordings) => {
+                if std::mem::take(&mut self.refused) >= REFUSALS_TOLD {
+                    log::info!("MusicBrainz answers again; {} left", self.lookups.left());
+                }
+                recordings.len()
+            }
+            Err(later) => {
+                self.refused += 1;
+                self.tally.refused += 1;
+                log::debug!("MusicBrainz: {isrc}: {}; asking again later", later.why);
+                if self.refused == REFUSALS_TOLD {
+                    log::info!(
+                        "{} {REFUSALS_TOLD} times in a row; asking again later, as it allows",
+                        later.why
+                    );
+                }
+                0
+            }
+        };
+        let done = self
+            .lookups
+            .answered(isrc, answer, Instant::now(), unix_now());
+        let mut recordings = Vec::new();
+        for (song, entry) in done {
+            let what = match &entry {
+                Entry::Found { recording, .. } => {
+                    self.tally.found += 1;
+                    recordings.push((song.clone(), recording.clone()));
+                    format!("recording {recording}")
+                }
+                Entry::NotFound { .. } => {
+                    self.tally.not_found += 1;
+                    "not found".into()
+                }
+                Entry::Unclear { .. } => {
+                    self.tally.unclear += 1;
+                    format!("unclear, {found} recordings")
+                }
+            };
+            log::debug!(
+                "MusicBrainz: {song} ({isrc}): {what}; {} left",
+                self.lookups.left()
+            );
+            self.cache.insert(song, entry);
+        }
+        if !recordings.is_empty() {
+            (self.notify)(recordings);
+        }
+        self.tell_when_done();
+        self.save_now_and_then();
+    }
+
+    /// Once no song is left, logs what the lookups gave.
+    fn tell_when_done(&mut self) {
+        if self.lookups.left() > 0 {
+            return;
+        }
+        let tally = std::mem::take(&mut self.tally);
+        if tally.found + tally.not_found + tally.unclear > 0 {
+            log::info!(
+                "MusicBrainz: done; {} found, {} not found, {} unclear, {} refusals",
+                tally.found,
+                tally.not_found,
+                tally.unclear,
+                tally.refused
+            );
+        }
+    }
+
+    /// Saves once no song is left to look up, and every while meanwhile.
+    fn save_now_and_then(&mut self) {
+        if self.cache.changed() && (self.lookups.left() == 0 || self.saved.elapsed() >= SAVE_EVERY)
+        {
+            self.cache.save();
+            self.saved = Instant::now();
+        }
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}

@@ -25,7 +25,7 @@ use crate::scrobbling::{Delivery, Service};
 use crate::model::catalog::{
     Discography, MegaFolder, SearchResults, Songs, SpotifyPlaylist, SpotifyTarget,
 };
-use crate::model::{ArtistRef, EntryId, PlaylistId, TrackRef};
+use crate::model::{ArtistRef, EntryId, PlaylistId, SongUri, TrackRef};
 use crate::paths::Paths;
 use crate::playback::engine::PlayerSnapshot;
 use crate::playback::link::AudioLink;
@@ -74,6 +74,10 @@ pub(crate) enum Command {
         id: u64,
         songs: Vec<LovedSong>,
     },
+    /// Looks these songs' MusicBrainz recordings up, in order, instead
+    /// of those asked for before; answered with `Event::Recordings` as
+    /// they're found.
+    LookUpRecordings(Vec<SongUri>),
     /// The songs of an album, a Spotify playlist or Liked Songs, by URI.
     Album(String),
     /// What the Spotify Code in this picture points to; answered with
@@ -345,6 +349,9 @@ pub(crate) enum Event {
     },
     /// The songs loved on ListenBrainz.
     Loved(Loved),
+    /// Songs' MusicBrainz recordings, by the songs' URIs: all those known
+    /// at the start, then each as it's found.
+    Recordings(Vec<(SongUri, String)>),
     /// The outputs to choose from; None when they can't be listed.
     Outputs(Option<Vec<Output>>),
     /// A synced playlist synced, or not.

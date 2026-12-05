@@ -1,0 +1,14 @@
+//! Songs' MusicBrainz recordings, which ListenBrainz loves by: each song
+//! is looked up by the ISRC Spotify gives it, exactly. An ISRC that is
+//! more than one recording is kept as unclear, with no guessing. Songs are
+//! looked up while ListenBrainz is connected: the song playing, then the
+//! playlist on screen, at MusicBrainz's pace (one request a second).
+//! What is learnt is kept in `musicbrainz.json`, by the songs' URIs; a
+//! song not found is looked up again a month later.
+
+mod api;
+mod cache;
+mod lookups;
+mod task;
+
+pub(crate) use task::{MusicBrainz, start};

@@ -71,6 +71,9 @@ pub struct Controller {
     finding: Vec<(u64, Vec<LovedSong>, FoundFor)>,
     /// The ID the last were asked for with.
     last_find: u64,
+    /// The songs last asked to be looked up on MusicBrainz, as a hash of
+    /// their URIs in order.
+    recordings_asked: u64,
     /// The ID the last Spotify Code or link to open was asked for with:
     /// only its answer opens, whichever comes back last.
     last_open: u64,
@@ -248,6 +251,7 @@ impl Controller {
             finding: Vec::new(),
             desynced: HashSet::new(),
             last_find: 0,
+            recordings_asked: 0,
             last_open: 0,
             resuming: false,
             spotify_seeked: None,
@@ -319,7 +323,8 @@ impl Controller {
                     timestamp,
                     delivery,
                 } => self.delivered(service, timestamp, delivery),
-                Event::Loved(loved) => self.state.loved = loved,
+                Event::Loved(loved) => self.loved_read(loved),
+                Event::Recordings(recordings) => self.recordings_found(recordings),
                 Event::Storage(storage) => self.state.storage = Some(storage),
                 Event::Outputs(outputs) => self.state.outputs = Loadable::Ready(outputs),
                 Event::SearchResults { query, results } => self.search_results(query, results),
@@ -415,9 +420,11 @@ impl Controller {
 
     /// Saves once changes have rested for a moment, writes synced
     /// playlists' positions once their song has played a few seconds, and
-    /// gives up waiting for the queue to come here. Returns how long until the next of
+    /// gives up waiting for the queue to come here, and asks for the
+    /// MusicBrainz recordings of the songs in view. Returns how long until the next of
     /// those is due, while one is.
     pub fn tick(&mut self) -> Option<Duration> {
+        self.ask_for_recordings();
         [self.starting_tick(), self.save_tick(), self.settle_tick()]
             .into_iter()
             .flatten()

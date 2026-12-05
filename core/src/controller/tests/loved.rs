@@ -62,3 +62,59 @@ fn loving_a_song_only_says_it_isnt_there_yet() {
     assert!(rig.controller.state().loved.is_empty());
     assert!(rig.controller.state().notice.is_some());
 }
+
+/// The songs last asked to be looked up on MusicBrainz, if any were.
+fn recordings_asked(rig: &mut Rig) -> Option<Vec<String>> {
+    rig.controller.tick();
+    rig.sent().into_iter().rev().find_map(|c| match c {
+        Command::LookUpRecordings(songs) => {
+            Some(songs.iter().map(|song| song.as_str().to_owned()).collect())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn the_playlist_on_screen_is_looked_up_while_listenbrainz_is_connected() {
+    use crate::listenbrainz::{ListenBrainzState, ListenBrainzStatus};
+    let mut rig = Rig::new("recordings");
+    rig.controller
+        .apply(BrowseAction::AddTracks(tracks([1, 2])));
+    assert_eq!(recordings_asked(&mut rig), Some(vec![]));
+    let connected = ListenBrainzState {
+        status: ListenBrainzStatus::Connected { user: "nix".into() },
+        token: String::new(),
+    };
+    rig.tell(Event::ListenBrainz(connected.clone()));
+    assert_eq!(
+        recordings_asked(&mut rig),
+        Some(vec!["spotify:track:1".into(), "spotify:track:2".into()])
+    );
+    // Asked once until the songs change.
+    assert_eq!(recordings_asked(&mut rig), None);
+    rig.controller.apply(BrowseAction::AddTracks(tracks([3])));
+    assert_eq!(recordings_asked(&mut rig).map(|songs| songs.len()), Some(3));
+    rig.tell(Event::ListenBrainz(ListenBrainzState::default()));
+    assert_eq!(recordings_asked(&mut rig), Some(vec![]));
+}
+
+#[test]
+fn recordings_learnt_stay_when_the_loves_are_read_again() {
+    let mut rig = Rig::new("recordings-kept");
+    let song = entry(1).track;
+    let loved = || {
+        Loved::from(vec![LovedSong {
+            artist: "Someone".into(),
+            title: "Something else".into(),
+            date: 0,
+            mbid: Some("rec".into()),
+            spotify_ids: Vec::new(),
+        }])
+    };
+    rig.tell(Event::Loved(loved()));
+    assert!(!rig.controller.state().loved.track(&song));
+    rig.tell(Event::Recordings(vec![(song.uri.clone(), "rec".into())]));
+    assert!(rig.controller.state().loved.track(&song));
+    rig.tell(Event::Loved(loved()));
+    assert!(rig.controller.state().loved.track(&song));
+}

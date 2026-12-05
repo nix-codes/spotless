@@ -1,12 +1,15 @@
 //! The controller's part in the songs loved on ListenBrainz: those found
-//! on Spotify, to add or play. Loving a song from Spotless isn't there
-//! yet.
+//! on Spotify, to add or play, and the MusicBrainz recordings of the songs
+//! in view, which hearts light by first. Loving a song from Spotless isn't
+//! there yet.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::Controller;
 use crate::action::{LovedAction, PlaybackAction};
 use crate::backend::Command;
-use crate::listenbrainz::LovedSong;
-use crate::model::{PlaylistId, TrackRef};
+use crate::listenbrainz::{ListenBrainzStatus, Loved, LovedSong};
+use crate::model::{PlaylistId, SongUri, TrackRef};
 
 impl Controller {
     /// Adds or plays songs loved.
@@ -25,6 +28,44 @@ impl Controller {
                 self.find_loved(songs, FoundFor::Insert(target, Some(at)));
             }
             LovedAction::PlayLoved(song) => self.find_loved(vec![song], FoundFor::Play),
+        }
+    }
+
+    /// The loves read again: they keep the songs' recordings learnt.
+    pub(super) fn loved_read(&mut self, mut loved: Loved) {
+        loved.keep_recordings(&mut self.state.loved);
+        self.state.loved = loved;
+    }
+
+    pub(super) fn recordings_found(&mut self, recordings: Vec<(SongUri, String)>) {
+        self.state.loved.add_recordings(recordings);
+    }
+
+    /// Asks for the MusicBrainz recordings of the song playing and then
+    /// the playlist on screen (not the Spotify tab), whenever those
+    /// change, while ListenBrainz is connected; none otherwise.
+    pub(super) fn ask_for_recordings(&mut self) {
+        let state = &self.state;
+        let connected = matches!(state.listenbrainz.status, ListenBrainzStatus::Connected { .. });
+        let playing = state.player.track.as_ref().map(|track| &track.uri);
+        let shown = match state.viewed {
+            PlaylistId::SPOTIFY => None,
+            viewed => state.library.get(viewed),
+        };
+        let songs: Vec<&SongUri> = match connected {
+            true => playing
+                .into_iter()
+                .chain(shown.into_iter().flat_map(|list| list.entries().iter().map(|e| &e.track.uri)))
+                .collect(),
+            false => Vec::new(),
+        };
+        let mut hasher = DefaultHasher::new();
+        songs.hash(&mut hasher);
+        let asked = hasher.finish();
+        if asked != self.recordings_asked {
+            self.recordings_asked = asked;
+            let songs = songs.into_iter().cloned().collect();
+            self.send(Command::LookUpRecordings(songs));
         }
     }
 

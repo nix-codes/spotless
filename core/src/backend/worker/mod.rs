@@ -31,6 +31,7 @@ use super::{Command, Emit, Event, SessionState, Start};
 use crate::browser::Browser;
 use crate::lastfm::{self, Scrobbler};
 use crate::listenbrainz;
+use crate::musicbrainz::{self, MusicBrainz};
 use crate::scrobbling::Service;
 use crate::paths::Paths;
 use crate::playback::engine::{Engine, EngineEvent};
@@ -66,6 +67,8 @@ pub(super) struct Worker {
     /// Scrobbles to Last.fm, once `run` has started it.
     scrobbler: Option<Scrobbler>,
     listenbrainz: Option<listenbrainz::Scrobbler>,
+    /// Looks songs' MusicBrainz recordings up, once `run` has started it.
+    musicbrainz: Option<MusicBrainz>,
     /// Counts the listens for both, once `run` has started it.
     listener: Option<listener::Listener>,
     /// Follows the account's other devices on the session.
@@ -133,6 +136,7 @@ impl Worker {
             engine: None,
             scrobbler: None,
             listenbrainz: None,
+            musicbrainz: None,
             listener: None,
             watch: None,
             playlist_changes: None,
@@ -189,6 +193,11 @@ impl Worker {
                     },
                 })
             }),
+        ));
+        let emit = Arc::clone(&self.emit);
+        self.musicbrainz = Some(musicbrainz::start(
+            &self.paths,
+            Arc::new(move |recordings| emit(Event::Recordings(recordings))),
         ));
         if let (Some(lastfm), Some(listenbrainz)) = (&self.scrobbler, &self.listenbrainz) {
             self.listener = Some(listener::start(
@@ -262,6 +271,7 @@ impl Worker {
                     engine.set_session(Some(&session));
                 }
                 self.watch(&session);
+                self.tell_musicbrainz(Some(&session));
                 self.session = Some(session);
                 (self.emit)(Event::Reconnected);
             }
@@ -308,6 +318,7 @@ impl Worker {
         if let Some(session) = self.session.take() {
             session.shutdown();
         }
+        self.tell_musicbrainz(None);
         self.retry.stop();
         (self.emit)(Event::Session(why));
     }
@@ -407,8 +418,16 @@ impl Worker {
         }));
         self.watch(&session);
         self.start_remote();
+        self.tell_musicbrainz(Some(&session));
         self.session = Some(session);
         self.retry.reset();
+    }
+
+    /// Songs' ISRCs are read on `session` from now on, or not at all.
+    fn tell_musicbrainz(&self, session: Option<&Session>) {
+        if let Some(musicbrainz) = &self.musicbrainz {
+            musicbrainz.session(session.cloned());
+        }
     }
 
     /// Opens the approval page and waits for it beside the commands. A
@@ -480,6 +499,11 @@ impl Worker {
             Command::ListenBrainzConnect(token) => {
                 if let Some(listenbrainz) = &self.listenbrainz {
                     listenbrainz.connect(token);
+                }
+            }
+            Command::LookUpRecordings(songs) => {
+                if let Some(musicbrainz) = &self.musicbrainz {
+                    musicbrainz.want(songs);
                 }
             }
             Command::ListenBrainzDisconnect => {

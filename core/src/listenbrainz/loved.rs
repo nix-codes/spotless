@@ -1,7 +1,8 @@
 //! The songs loved on ListenBrainz, for the hearts in the playlists and the
 //! player, and for Browse's LOVED tab.
 //!
-//! A song is loved if its Spotify ID is one ListenBrainz gives for a loved
+//! A song is loved if its MusicBrainz recording (`musicbrainz`) is one
+//! loved, or else its Spotify ID is one ListenBrainz gives for a loved
 //! recording, or else by its artist and title, compared by their letters
 //! and digits alone: case, accents, spaces and punctuation are set aside,
 //! so "AC/DC" is "ACDC" and "Beyoncé" is "Beyonce", and a remaster ending
@@ -10,7 +11,7 @@
 //! loved or not on its own. The artist is the first credited, as Spotless
 //! scrobbles it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -51,6 +52,13 @@ pub struct Loved {
     keys: HashSet<String>,
     /// Every song's Spotify IDs.
     ids: HashSet<String>,
+    /// Every song's recording MBID.
+    mbids: HashSet<String>,
+    /// Songs' recordings, by the songs' URIs, as MusicBrainz has them:
+    /// not loves but what the songs are, so they're kept when the loves
+    /// are read again (see [`Self::keep_recordings`]), and not saved with
+    /// them.
+    recordings: HashMap<SongUri, String>,
 }
 
 impl Loved {
@@ -63,6 +71,7 @@ impl Loved {
         for song in songs {
             let key = song.key();
             self.ids.extend(song.spotify_ids.iter().cloned());
+            self.mbids.extend(song.mbid.iter().cloned());
             if self.keys.insert(key.clone()) {
                 let at = self.place(&key);
                 self.songs.insert(at, song);
@@ -77,10 +86,25 @@ impl Loved {
         self.songs.partition_point(|song| song.key().as_str() < key)
     }
 
+    /// Learns songs' recordings, by the songs' URIs.
+    pub fn add_recordings(&mut self, recordings: Vec<(SongUri, String)>) {
+        self.recordings.extend(recordings);
+    }
+
+    /// Keeps the recordings `before` had learnt: these loves replace
+    /// those.
+    pub fn keep_recordings(&mut self, before: &mut Self) {
+        self.recordings = std::mem::take(&mut before.recordings);
+    }
+
     /// Whether the song at `uri`, by `artist` first and called `title`, is
-    /// loved.
+    /// loved: by its recording, its Spotify ID, or its name.
     fn is_loved(&self, uri: &SongUri, artist: &str, title: &str) -> bool {
-        uri.spotify_id().is_some_and(|id| self.ids.contains(id)) || self.contains(artist, title)
+        self.recordings
+            .get(uri)
+            .is_some_and(|mbid| self.mbids.contains(mbid))
+            || uri.spotify_id().is_some_and(|id| self.ids.contains(id))
+            || self.contains(artist, title)
     }
 
     /// A playlist's song.
@@ -124,6 +148,7 @@ impl FromIterator<LovedSong> for Loved {
         songs.sort_by_cached_key(LovedSong::key);
         for song in songs {
             loved.ids.extend(song.spotify_ids.iter().cloned());
+            loved.mbids.extend(song.mbid.iter().cloned());
             let key = song.key();
             if loved.keys.insert(key) {
                 loved.songs.push(song);
@@ -327,6 +352,30 @@ mod tests {
         assert!(loved.track(&track("abc", "Daft Punk", "Get Lucky - Radio Edit")));
         assert!(!loved.track(&track("xyz", "Daft Punk", "Get Lucky")));
         assert!(loved.track(&track("xyz", "Daft Punk feat. Pharrell", "Get Lucky")));
+    }
+
+    #[test]
+    fn a_recording_loves_the_song_whatever_its_name_or_id() {
+        let mut heroes = song("David Bowie", "Helden");
+        heroes.mbid = Some("rec".into());
+        let mut loved: Loved = [heroes].into_iter().collect();
+        let remaster = track("abc", "David Bowie", "Heroes - 2017 Remaster");
+        let other = track("xyz", "David Bowie", "Heroes - Live");
+        assert!(!loved.track(&remaster));
+        loved.add_recordings(vec![
+            (remaster.uri.clone(), "rec".into()),
+            (other.uri.clone(), "live".into()),
+        ]);
+        assert!(loved.track(&remaster));
+        assert!(!loved.track(&other));
+        // Read again, the loves keep what the songs are.
+        let mut again: Loved = [song("David Bowie", "Helden")].into_iter().collect();
+        again.add(vec![LovedSong {
+            mbid: Some("rec".into()),
+            ..song("Bowie", "Heroes (other)")
+        }]);
+        again.keep_recordings(&mut loved);
+        assert!(again.track(&remaster));
     }
 
     #[test]

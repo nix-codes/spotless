@@ -23,7 +23,7 @@ use reqwest::Method;
 use crate::model::catalog::{
     Discography, Place, Release, ReleaseGroup, Songs, SpotifyPlaylist, sort_playlists, tidy,
 };
-use crate::model::{AlbumPlace, AlbumRef, ArtistRef, TrackRef};
+use crate::model::{AlbumPlace, AlbumRef, ArtistRef, SongUri, TrackRef};
 
 /// Accepts `spotify:` URIs and `open.spotify.com` links.
 pub fn parse_uri(text: &str) -> Result<SpotifyUri> {
@@ -253,6 +253,31 @@ pub(crate) async fn tracks_with<T>(
         bail!("no playable songs found");
     }
     Ok(found)
+}
+
+/// Each song's ISRC, None for one Spotify gives none; songs Spotify tells
+/// nothing of now are left out.
+pub(crate) async fn isrcs(
+    session: &Session,
+    songs: &[SongUri],
+) -> Result<HashMap<SongUri, Option<String>>> {
+    let uris: Vec<SpotifyUri> = songs
+        .iter()
+        .filter_map(|song| SpotifyUri::from_uri(song.as_str()).ok())
+        .collect();
+    let read = read_many::<Track>(session, &uris, ExtensionKind::TRACK_V4).await?;
+    Ok(songs
+        .iter()
+        .filter_map(|song| {
+            let track = read.get(song.as_str())?;
+            let isrc = track
+                .external_ids
+                .iter()
+                .find(|id| id.external_type.eq_ignore_ascii_case("isrc"))
+                .map(|id| id.id.clone());
+            Some((song.clone(), isrc))
+        })
+        .collect())
 }
 
 /// Entities asked for in one metadata request at most. Spotify answered

@@ -544,7 +544,7 @@ pub fn save_private(path: &Path, bytes: &[u8]) -> Result<()> {
         .with_context(|| format!("unable to replace {}", path.display()))
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_extension("json.tmp");
     std::fs::write(&temporary, bytes)
         .with_context(|| format!("unable to write {}", temporary.display()))?;
