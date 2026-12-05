@@ -24,7 +24,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Share to Spotless: a Spotify Code's picture, or a Spotify link,
+            <!-- Share to Spotless: a Spotify Code's picture, or a Spotify or MEGA link,
                  opens in Browse. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

@@ -16,7 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import dev.spotless.core.Action
 import dev.spotless.core.Session
-import dev.spotless.core.spotifyLinkIn
+import dev.spotless.core.linkIn
 import dev.spotless.ui.BrowseScreen
 import dev.spotless.ui.PlaylistsScreen
 import dev.spotless.ui.Scanner
@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
         shared(intent)
     }
 
-    /** A picture of a Spotify Code, or a Spotify link, shared to Spotless: opened in Browse. */
+    /** A picture of a Spotify Code, or a Spotify or MEGA folder link, shared to Spotless: opened in Browse. */
     private fun shared(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
         val core = (application as SpotlessApp).core
@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
             }
             picture?.let(core::readCode)
         } else {
-            val link = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::spotifyLinkIn) ?: return
+            val link = intent.getStringExtra(Intent.EXTRA_TEXT)?.let(::linkIn) ?: return
             core.openShared(Action.OpenLink(link))
         }
     }

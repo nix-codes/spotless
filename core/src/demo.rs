@@ -3,7 +3,10 @@
 //! [`crate::controller::Controller::demo`] starts from them.
 
 use crate::images::CoverImage;
-use crate::model::catalog::{Discography, Release, ReleaseGroup, SpotifyPlaylist};
+use crate::model::SongUri;
+use crate::model::catalog::{
+    Discography, FolderPlaylist, FolderSong, MegaFolder, Release, ReleaseGroup, SpotifyPlaylist,
+};
 use crate::model::{
     AlbumPlace, AlbumRef, ArtistRef, EntryId, Library, PlaylistId, Source, TrackRef,
 };
@@ -167,6 +170,55 @@ pub fn spotify_playlists() -> Vec<SpotifyPlaylist> {
     crate::model::catalog::sort_playlists(&mut playlists);
     playlists
 }
+
+/// A made-up public MEGA folder's link, its folder ready in a demo's Browse.
+pub const MEGA_LINK: &str = "https://mega.nz/folder/demo0000#AAAAAAAAAAAAAAAAAAAAAA";
+
+/// The folder [`MEGA_LINK`] opens: one M3U, a friend's tape, one of its
+/// songs not in the folder.
+pub fn mega_folder() -> MegaFolder {
+    let (folder, key) = ("demo0000", "AAAAAAAAAAAAAAAAAAAAAA");
+    let songs = MEGA_TAPE
+        .iter()
+        .enumerate()
+        .map(|(n, (artist, title, secs, found))| FolderSong {
+            track: TrackRef {
+                uri: match found {
+                    true => SongUri::mega(folder, &format!("song{n}"), key),
+                    false => SongUri::default(),
+                },
+                title: (*title).into(),
+                artists: vec![ArtistRef::by_name(artist)],
+                album: AlbumRef::by_name("", ""),
+                duration_ms: secs * 1000,
+                source: None,
+                in_album: None,
+            },
+            found: *found,
+        })
+        .collect();
+    MegaFolder {
+        name: "Tape Swap".into(),
+        playlists: vec![FolderPlaylist {
+            uri: SongUri::mega(folder, "tape", key).to_string(),
+            name: "Tape Swap".into(),
+            songs,
+        }],
+    }
+}
+
+const MEGA_TAPE: &[(&str, &str, u32, bool)] = &[
+    ("Basement Choir", "First Light on the Canal", 204, true),
+    ("Basement Choir", "Paper Lanterns", 187, true),
+    ("Odd Socks", "Bus Stop Waltz", 162, true),
+    ("Odd Socks", "Kitchen Radio", 241, true),
+    ("June Static", "Tin Roof", 198, true),
+    ("June Static", "Slow Bicycle", 226, false),
+    ("The Allotments", "Rhubarb", 175, true),
+    ("The Allotments", "Shed Session", 253, true),
+    ("Mira Okafor", "Late Bloom", 219, true),
+    ("Mira Okafor", "Cassette Letter", 207, true),
+];
 
 /// The URLs of every cover there is, the artist's picture's included.
 pub fn cover_urls() -> Vec<String> {

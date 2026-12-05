@@ -19,6 +19,12 @@ pub fn cache_path(dir: &Path, url: &str) -> Option<PathBuf> {
     safe.then(|| dir.join(format!("{id}.jpg")))
 }
 
+/// The file a `file://` cover URL names, if it's one kept in `dir`.
+fn kept_cover(dir: &Path, url: &str) -> Option<PathBuf> {
+    let path = reqwest::Url::parse(url).ok()?.to_file_path().ok()?;
+    (path.parent() == Some(dir)).then_some(path)
+}
+
 /// A cover's pixels, 8-bit RGBA row by row, not premultiplied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CoverImage {
@@ -38,6 +44,11 @@ pub struct Cover {
 /// The cover at `url`, from the cache or downloaded into it, at
 /// [`COVER_SIZE`].
 pub async fn cover(http: &reqwest::Client, dir: &Path, url: &str) -> Result<CoverImage> {
+    // A cover kept from a song's own file (a MEGA song's) is read where it is.
+    if let Some(path) = kept_cover(dir, url) {
+        let bytes = tokio::fs::read(&path).await.context("cover file unreadable")?;
+        return tokio::task::spawn_blocking(move || shrink(&bytes)).await?;
+    }
     let path = cache_path(dir, url).context("not a cover URL")?;
     let bytes = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
@@ -113,6 +124,19 @@ mod tests {
             Some(dir.join("etc.jpg"))
         );
         assert_eq!(cache_path(dir, "https://i.scdn.co/image/a.b"), None);
+    }
+
+    #[test]
+    fn a_kept_cover_is_read_only_from_the_covers_folder() {
+        let dir = std::env::temp_dir().join("covers");
+        let kept = dir.join("mega-abc.jpg");
+        let url = reqwest::Url::from_file_path(&kept).unwrap();
+        assert_eq!(kept_cover(&dir, url.as_str()), Some(kept));
+        let elsewhere = reqwest::Url::from_file_path(std::env::temp_dir().join("x.jpg")).unwrap();
+        assert_eq!(kept_cover(&dir, elsewhere.as_str()), None);
+        let climbing = format!("{}/../x.jpg", reqwest::Url::from_file_path(&dir).unwrap());
+        assert_eq!(kept_cover(&dir, &climbing), None);
+        assert_eq!(kept_cover(&dir, "https://i.scdn.co/image/abc"), None);
     }
 
     #[test]

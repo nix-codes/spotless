@@ -55,3 +55,8 @@ The Android app, playing a playlist and browsing an artist's albums:
 <td><img src="screenshots/android-browse.png" width="300" alt="The Android app browsing an artist's albums, with covers"></td>
 </tr>
 </table>
+
+A public MEGA folder opened on the phone, its playlist's songs to add,
+one its playlist names missing from the folder:
+
+<img src="screenshots/android-mega.png" width="300" alt="The Android app showing a MEGA folder's playlist, with NEW PLAYLIST and ADD ALL over its songs and one song dimmed as not in the folder">

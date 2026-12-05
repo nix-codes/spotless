@@ -62,11 +62,12 @@ pub fn spotify_links(uris: Vec<String>) -> String {
 }
 
 /// The first Spotify link or URI in shared text, as Spotify's app shares
-/// one ("Listen to … on Spotify: https://open.spotify.com/…").
+/// one ("Listen to … on Spotify: https://open.spotify.com/…"), or a public
+/// MEGA folder's link.
 #[uniffi::export]
-pub fn spotify_link_in(text: String) -> Option<String> {
+pub fn link_in(text: String) -> Option<String> {
     (text.split_whitespace())
-        .find(|word| spotless_core::spotify::parse_uri(word).is_ok())
+        .find(|word| spotless_core::browse::is_link(word))
         .map(String::from)
 }
 
@@ -123,6 +124,12 @@ pub fn demo_artist() -> view::Artist {
         name: artist.name,
         image: artist.image,
     }
+}
+
+/// The made-up MEGA folder's link a demo's Browse has ready.
+#[uniffi::export]
+pub fn demo_mega_link() -> String {
+    spotless_core::demo::MEGA_LINK.into()
 }
 
 #[derive(uniffi::Object)]
@@ -563,6 +570,17 @@ pub enum Action {
     OpenLink {
         link: String,
     },
+    /// Opens one of the playlists of the MEGA folder shown, by its place
+    /// in `MegaPage::Playlists`.
+    OpenFolderPlaylist {
+        link: String,
+        at: u32,
+    },
+    /// Makes a playlist of these songs, named so, and shows it.
+    NewNamedPlaylist {
+        name: String,
+        tracks: Vec<Track>,
+    },
     /// The album or song a code or link opened (`BrowseView::reveal`) has
     /// been scrolled to.
     Revealed,
@@ -753,6 +771,14 @@ impl From<Action> for spotless_core::action::Action {
             }
             Action::LookUpCode { reference } => BrowseAction::LookUpCode(reference).into(),
             Action::OpenLink { link } => BrowseAction::OpenLink(link).into(),
+            Action::OpenFolderPlaylist { link, at } => {
+                BrowseAction::OpenFolderPlaylist(link, at as usize).into()
+            }
+            Action::NewNamedPlaylist { name, tracks } => PlaylistsAction::NewNamedPlaylist(
+                name,
+                tracks.into_iter().map(Into::into).collect(),
+            )
+            .into(),
             Action::Revealed => BrowseAction::Revealed.into(),
             Action::PlayNow { track } => PlaybackAction::PlayNow(track.into()).into(),
             Action::AddLoved { songs } => {
@@ -856,9 +882,8 @@ mod tests {
                 | PlaylistsAction::MoveTo(..)
                 | PlaylistsAction::Reorder(..)
                 | PlaylistsAction::UndoReorder
-                | PlaylistsAction::SetHeaders(..) => true,
-                // Not in the app yet.
-                PlaylistsAction::NewNamedPlaylist(..) => false,
+                | PlaylistsAction::SetHeaders(..)
+                | PlaylistsAction::NewNamedPlaylist(..) => true,
             },
             Core::Sync(action) => match action {
                 SyncAction::SetSync(..)
@@ -909,13 +934,13 @@ mod tests {
                 | BrowseAction::ReadCode(..)
                 | BrowseAction::LookUpCode(..)
                 | BrowseAction::OpenLink(..)
+                | BrowseAction::OpenFolderPlaylist(..)
                 | BrowseAction::Revealed => true,
                 // Not in the app yet.
                 BrowseAction::MoreArtists(..)
                 | BrowseAction::AddAlbums(..)
                 | BrowseAction::DropTracks(..)
-                | BrowseAction::DropAlbum(..)
-                | BrowseAction::OpenFolderPlaylist(..) => false,
+                | BrowseAction::DropAlbum(..) => false,
             },
             Core::SpotifyLists(action) => match action {
                 SpotifyListsAction::OpenSpotifyPlaylist(..)
@@ -1111,6 +1136,14 @@ mod tests {
             Action::ReadCode { image: vec![1] },
             Action::LookUpCode { reference: 1 },
             Action::OpenLink { link: "x".into() },
+            Action::OpenFolderPlaylist {
+                link: "x".into(),
+                at: 0,
+            },
+            Action::NewNamedPlaylist {
+                name: "x".into(),
+                tracks: vec![track()],
+            },
             Action::Revealed,
             Action::PlayNow { track: track() },
             Action::AddLoved {
@@ -1193,10 +1226,19 @@ mod tests {
         let shared = "Listen to Night Shift on Spotify: \
             https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=abc";
         assert_eq!(
-            spotify_link_in(shared.into()).as_deref(),
+            link_in(shared.into()).as_deref(),
             Some("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=abc")
         );
-        assert_eq!(spotify_link_in("no link here".into()), None);
+        assert_eq!(link_in("no link here".into()), None);
+    }
+
+    #[test]
+    fn a_mega_folder_link_is_found_in_shared_text() {
+        let shared = "Music: https://mega.nz/folder/8YNQAIrL#v9xQHuAOSFPN0HcsJL6AKQ";
+        assert_eq!(
+            link_in(shared.into()).as_deref(),
+            Some("https://mega.nz/folder/8YNQAIrL#v9xQHuAOSFPN0HcsJL6AKQ")
+        );
     }
 
     #[test]

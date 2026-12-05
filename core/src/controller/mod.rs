@@ -158,6 +158,10 @@ impl Controller {
             state.browse.albums.insert(uri, Loadable::Ready(songs));
         }
         state.browse.spotify_playlists = Some(Loadable::Ready(crate::demo::spotify_playlists()));
+        state.browse.megas.insert(
+            crate::demo::MEGA_LINK.into(),
+            Loadable::Ready(crate::demo::mega_folder()),
+        );
         // Late Trains, of the account's on Spotify, holds some of the
         // playing songs.
         let late_trains = crate::demo::spotify_playlists()

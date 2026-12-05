@@ -874,6 +874,53 @@ pub enum BrowsePage {
         /// Its songs, those a find found only.
         list: AlbumSongs,
     },
+    /// A public MEGA folder, opened from its link.
+    Mega {
+        link: String,
+        page: MegaPage,
+    },
+}
+
+/// A MEGA folder's page: the playlists of its M3Us to choose from, or the
+/// one shown with its songs.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum MegaPage {
+    Reading,
+    Failed {
+        message: String,
+    },
+    /// A folder with several M3Us; `OpenFolderPlaylist` opens one by its
+    /// place here.
+    Playlists {
+        folder: String,
+        playlists: Vec<FolderPlaylist>,
+    },
+    Songs {
+        name: String,
+        /// All its songs, and how many of them the folder lacks.
+        songs: u32,
+        missing: u32,
+        /// Its songs, those a find found only.
+        list: Vec<FolderSong>,
+        /// The songs shown that can be added, each from this playlist: what
+        /// ADD ALL and NEW PLAYLIST take.
+        addable: Vec<Track>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct FolderPlaylist {
+    pub name: String,
+    pub songs: u32,
+}
+
+/// A song of a folder's playlist; one its M3U names but the folder lacks
+/// shows dim, with nothing to play or add.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct FolderSong {
+    pub track: Track,
+    pub number: u32,
+    pub found: bool,
 }
 
 /// The Spotify Code the page shown was opened from, drawn on it.
@@ -1257,14 +1304,58 @@ pub(crate) fn browse(state: &State) -> BrowseView {
                 },
             }
         }
-        // Not on Android yet: the desktop opens MEGA folders first.
-        Page::Mega { .. } => BrowsePage::Playlist {
-            uri: String::new(),
-            name: "MEGA folder".into(),
-            owner: None,
-            songs: 0,
-            list: AlbumSongs::Failed {
-                message: "MEGA folders open in Spotless on a computer for now.".into(),
+        Page::Mega { link, .. } => BrowsePage::Mega {
+            link: link.clone(),
+            page: match browse.megas.get(link) {
+                None | Some(Loadable::Loading) => MegaPage::Reading,
+                Some(Loadable::Failed(message)) => MegaPage::Failed {
+                    message: message.clone(),
+                },
+                Some(Loadable::Ready(folder)) => match browse.folder_playlist() {
+                    Some(playlist) => {
+                        let from = CoreSource {
+                            uri: playlist.uri.clone(),
+                            name: playlist.name.clone(),
+                        };
+                        // Each song with its source, as it's added.
+                        let rows: Vec<(usize, Track, bool)> = (playlist.songs.iter())
+                            .enumerate()
+                            .filter(|(_, song)| find.as_ref().is_none_or(|f| f.track(&song.track)))
+                            .map(|(i, song)| {
+                                let mut track = song.track.clone();
+                                if song.found {
+                                    track.source = Some(from.clone());
+                                }
+                                (i, (&track).into(), song.found)
+                            })
+                            .collect();
+                        MegaPage::Songs {
+                            name: playlist.name.clone(),
+                            songs: count(playlist.songs.len()),
+                            missing: count(playlist.songs.iter().filter(|s| !s.found).count()),
+                            addable: (rows.iter())
+                                .filter(|(_, _, found)| *found)
+                                .map(|(_, track, _)| track.clone())
+                                .collect(),
+                            list: (rows.into_iter())
+                                .map(|(i, track, found)| FolderSong {
+                                    track,
+                                    number: count(i + 1),
+                                    found,
+                                })
+                                .collect(),
+                        }
+                    }
+                    None => MegaPage::Playlists {
+                        folder: folder.name.clone(),
+                        playlists: (folder.playlists.iter())
+                            .map(|playlist| FolderPlaylist {
+                                name: playlist.name.clone(),
+                                songs: count(playlist.songs.len()),
+                            })
+                            .collect(),
+                    },
+                },
             },
         },
     };

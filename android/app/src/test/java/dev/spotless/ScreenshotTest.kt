@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.spotless.core.Action
 import dev.spotless.core.demoArtist
+import dev.spotless.core.demoMegaLink
 import dev.spotless.ui.BrowseScreen
 import dev.spotless.ui.PlaylistsScreen
 import java.io.File
@@ -53,6 +54,13 @@ class ScreenshotTest {
     fun browse() = shoot("android-browse.png") { core ->
         core.apply(Action.OpenBrowse)
         core.apply(Action.OpenArtist(demoArtist()))
+        compose.setContent { BrowseScreen(core) }
+    }
+
+    @Test
+    fun mega() = shoot("android-mega.png") { core ->
+        core.apply(Action.OpenBrowse)
+        core.apply(Action.OpenLink(demoMegaLink()))
         compose.setContent { BrowseScreen(core) }
     }
 

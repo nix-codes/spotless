@@ -62,6 +62,7 @@ import dev.spotless.core.Artist
 import dev.spotless.core.ArtistPage
 import dev.spotless.core.BrowsePage
 import dev.spotless.core.BrowseTab
+import dev.spotless.core.MegaPage
 import dev.spotless.core.ReleaseRow
 import dev.spotless.core.ReleaseTab
 import dev.spotless.core.SearchPage
@@ -88,11 +89,14 @@ fun BrowseScreen(core: Core) {
                 ?.takeIf { browse.shown == BrowseTab.SEARCH }
                 ?.let { (it.page as? ArtistPage.Ready)?.artist }
             val playlist = (browse.page as? BrowsePage.Playlist)?.takeIf { browse.shown == BrowseTab.SEARCH }
+            val mega = (browse.page as? BrowsePage.Mega)?.takeIf { browse.shown == BrowseTab.SEARCH }?.let { megaTitle(it.page) }
             if (artist != null) {
                 if (browse.covers) Cover(core, artist.image)
                 Line(artist.name, body(18.sp, Classic.current, FontWeight.Bold), Modifier.weight(1f).padding(start = 4.dp))
             } else if (playlist != null) {
                 Line(playlist.name, body(18.sp, Classic.current, FontWeight.Bold), Modifier.weight(1f).padding(start = 4.dp))
+            } else if (mega != null) {
+                Line(mega, body(18.sp, Classic.current, FontWeight.Bold), Modifier.weight(1f).padding(start = 4.dp))
             } else {
                 BasicText("B R O W S E", Modifier.weight(1f).padding(start = 4.dp), label(spacing = 0.3.em))
             }
@@ -125,6 +129,7 @@ private fun Catalog(core: Core, modifier: Modifier) {
         is BrowsePage.Search -> "search:${page.query}"
         is BrowsePage.Artist -> "artist:${page.uri}"
         is BrowsePage.Playlist -> "playlist:${page.uri}"
+        is BrowsePage.Mega -> "mega:${page.link}:${(page.page as? MegaPage.Songs)?.name}"
     }
     val scroll = remember(key) { core.browseScroll.getOrPut(key) { LazyListState() } }
     Column(modifier) {
@@ -134,6 +139,7 @@ private fun Catalog(core: Core, modifier: Modifier) {
                 (page.page as? ArtistPage.Ready)?.let { Reveal(core, scroll, it.releases) }
             }
             is BrowsePage.Playlist -> PlaylistBar(core, page)
+            is BrowsePage.Mega -> MegaBar(core, page.page)
             else -> SearchField(core, (page as? BrowsePage.Search)?.query ?: "", findable = page is BrowsePage.Search)
         }
         if (core.browse.find != null) {
@@ -141,7 +147,7 @@ private fun Catalog(core: Core, modifier: Modifier) {
                 core,
                 when (page) {
                     is BrowsePage.Artist -> "Find a song or a release here"
-                    is BrowsePage.Playlist -> "Find a song here"
+                    is BrowsePage.Playlist, is BrowsePage.Mega -> "Find a song here"
                     else -> "Find in these results"
                 },
             )
@@ -155,6 +161,7 @@ private fun Catalog(core: Core, modifier: Modifier) {
                 is BrowsePage.Search -> search(core, page.query, page.page)
                 is BrowsePage.Artist -> artist(core, page.page)
                 is BrowsePage.Playlist -> playlist(core, page)
+                is BrowsePage.Mega -> mega(core, page)
             }
         }
     }
@@ -471,6 +478,112 @@ private fun LazyListScope.playlist(core: Core, page: BrowsePage.Playlist) {
             }
             itemsIndexed(list.tracks) { i, track -> TrackRow(core, track, list.numbers[i].toInt(), artists(track)) }
         }
+    }
+}
+
+/** A MEGA folder's page's title: the playlist shown, or the folder's name. */
+private fun megaTitle(page: MegaPage): String? = when (page) {
+    MegaPage.Reading, is MegaPage.Failed -> null
+    is MegaPage.Playlists -> page.folder
+    is MegaPage.Songs -> page.name
+}
+
+/** Under a MEGA folder's title: what it is and how much is in it, and FIND on a playlist. */
+@Composable
+private fun MegaBar(core: Core, page: MegaPage) {
+    val about = when (page) {
+        MegaPage.Reading, is MegaPage.Failed -> listOf("MEGA FOLDER")
+        is MegaPage.Playlists -> listOf("MEGA FOLDER", page.playlists.size.let { if (it == 1) "1 PLAYLIST" else "$it PLAYLISTS" })
+        is MegaPage.Songs -> listOfNotNull(
+            "MEGA FOLDER",
+            songs(page.songs.toInt()),
+            page.missing.takeIf { it > 0u }?.let { "$it NOT IN THE FOLDER" },
+        )
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(about.joinToString(" · "), Modifier.weight(1f), style = label(12.sp, Classic.dim))
+        if (page is MegaPage.Songs) TextButton("FIND", { toggleFind(core) }, on = core.browse.find != null)
+    }
+}
+
+/**
+ * A public MEGA folder, opened from its link: the playlists of its M3Us to
+ * choose from, or the one shown with NEW PLAYLIST, ADD ALL and its songs,
+ * those its M3U names but the folder lacks dim.
+ */
+private fun LazyListScope.mega(core: Core, page: BrowsePage.Mega) {
+    when (val folder = page.page) {
+        MegaPage.Reading -> note("Reading the MEGA folder…")
+        is MegaPage.Failed -> note(folder.message)
+        is MegaPage.Playlists -> items(folder.playlists.size, key = { "folder-playlist:$it" }) { at ->
+            val playlist = folder.playlists[at]
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clickable { core.apply(Action.OpenFolderPlaylist(page.link, at.toUInt())) }
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Line(playlist.name, body(), Modifier.weight(1f))
+                BasicText(songs(playlist.songs.toInt()), style = label(12.sp, Classic.dim))
+                Box(Modifier.size(18.dp).drawBehind { glyph(Glyph.Closed, Classic.dim) })
+            }
+        }
+        is MegaPage.Songs -> {
+            if (folder.list.isEmpty()) {
+                note("No song here has “${core.browse.find?.trim().orEmpty()}”.")
+                return
+            }
+            item(key = "list-bar") {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(Modifier.weight(1f))
+                    val count = folder.addable.size
+                    if (count > 0) {
+                        val what = if (count == 1) "the song shown" else "the $count songs shown"
+                        AddButton("NEW PLAYLIST", label(), "Make a playlist “${folder.name}” of $what") {
+                            core.apply(Action.NewNamedPlaylist(folder.name, folder.addable))
+                        }
+                        AddButton("ADD ALL", label(), "Add $what") { core.apply(Action.AddTracks(folder.addable)) }
+                    }
+                }
+            }
+            items(folder.list.size, key = { "folder-song:${folder.list[it].number}" }) { i ->
+                val song = folder.list[i]
+                val number = song.number.toInt()
+                val artists = song.track.artists.joinToString(", ") { it.name }.ifEmpty { null }
+                if (song.found) {
+                    TrackRow(core, song.track, number, artists)
+                } else {
+                    MissingSong(song.track, number, artists)
+                }
+            }
+        }
+    }
+}
+
+/** A song a folder's M3U names that isn't in the folder: dim, with nothing to play or add. */
+@Composable
+private fun MissingSong(track: Track, number: Int, artists: String?) {
+    Row(
+        Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText("$number.", Modifier.width(28.dp), mono(color = Classic.dim).copy(textAlign = TextAlign.End))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Line(track.title, body(color = Classic.dim))
+            Line(artists?.let { "$it · not in the folder" } ?: "Not in the folder", body(13.sp, Classic.dim, FontWeight.Normal))
+        }
+        BasicText(clock(track.durationMs.toLong()), style = mono(color = Classic.dim))
     }
 }
 
