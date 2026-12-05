@@ -307,7 +307,26 @@ private fun LazyListScope.section(title: String) = item {
     BasicText(title, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp), label(12.sp, Classic.label, 0.14.em))
 }
 
+/**
+ * What Spotify's part of Browse says signed out: sign in [forWhat], and
+ * that a MEGA folder's link opens all the same.
+ */
+@Composable
+internal fun SignInPrompt(core: Core, forWhat: String) {
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BasicText(
+            "Sign in to Spotify $forWhat. A MEGA folder's link opens signed out too.",
+            style = body(color = Classic.dim, weight = FontWeight.Normal),
+        )
+        TextButton("SIGN IN WITH SPOTIFY", { core.apply(Action.SignIn) }, Modifier.height(44.dp))
+    }
+}
+
 private fun LazyListScope.home(core: Core, page: BrowsePage.Home) {
+    if (core.signedOut) {
+        item { SignInPrompt(core, "to search it") }
+        return
+    }
     when (core.browse.search) {
         SearchState.NO_APP -> note(
             "Search needs your own Spotify app, which Settings sets up. " +
@@ -335,6 +354,10 @@ private fun LazyListScope.home(core: Core, page: BrowsePage.Home) {
 }
 
 private fun LazyListScope.search(core: Core, query: String, page: SearchPage) {
+    if (core.signedOut) {
+        item { SignInPrompt(core, "to search it") }
+        return
+    }
     when (page) {
         SearchPage.Loading -> note("Searching…")
         is SearchPage.Failed -> note(page.message)

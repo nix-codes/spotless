@@ -209,6 +209,7 @@ fun PlaylistsScreen(core: Core, openSettings: () -> Unit) {
         } else {
             Songs(core, selected, { picked = it }, Modifier.weight(1f))
         }
+        if (core.signedOut && !selecting) SignInLine(core)
         // The equaliser unrolls between the songs and the display (EQ).
         AnimatedVisibility(core.settings.equaliserShown && !selecting, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             EqualiserPanel(core)
@@ -218,6 +219,24 @@ fun PlaylistsScreen(core: Core, openSettings: () -> Unit) {
         } else {
             PlayerPanel(core, openSettings)
         }
+    }
+}
+
+/** Signed out: Spotify's songs are dim, and this says so, with SIGN IN. */
+@Composable
+private fun SignInLine(core: Core) {
+    val (status, button) = when (core.session) {
+        Session.SigningIn -> "WAITING FOR YOUR BROWSER" to "OPEN AGAIN"
+        is Session.Failed -> "COULDN'T SIGN IN" to "SIGN IN AGAIN"
+        else -> "NOT SIGNED IN TO SPOTIFY" to "SIGN IN"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(status, Modifier.weight(1f), style = label(12.sp, Classic.dim))
+        TextButton(button, { core.apply(Action.SignIn) }, Modifier.height(40.dp))
     }
 }
 
@@ -1190,6 +1209,7 @@ private fun Songs(core: Core, selected: List<ULong>, select: (Set<ULong>) -> Uni
                     }
                     SongRow(
                         song.number.toInt(), song,
+                        faded = song.asleep,
                         current = song.entry == list.cursor,
                         chosen = chosen,
                         selecting = selected.isNotEmpty(),
@@ -1432,7 +1452,7 @@ private fun QueueSongs(core: Core, queue: SpotifyView, selected: List<ULong>, se
                         val chosen = row.entry in selected
                         val index = songs.indexOf(row)
                         SongRow(
-                            null, Song(row.entry, 0u, row.track, null, null, false, false, null, row.loved),
+                            null, Song(row.entry, 0u, row.track, null, null, false, false, null, row.loved, false),
                             current = row.played == Played.NOW,
                             chosen = chosen,
                             selecting = selected.isNotEmpty(),

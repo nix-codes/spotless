@@ -66,5 +66,17 @@ fun SignInScreen(core: Core) {
             { core.apply(Action.SignIn) },
             Modifier.fillMaxWidth().height(56.dp),
         )
+        BasicText(
+            "Or open a public MEGA folder's link to play from it, with no account.",
+            style = body(15.sp, Classic.chrome, FontWeight.Normal).copy(lineHeight = 23.sp),
+        )
+        TextButton(
+            "OPEN A MEGA FOLDER INSTEAD",
+            {
+                core.withoutSpotify = true
+                core.apply(Action.OpenBrowse)
+            },
+            Modifier.fillMaxWidth().height(56.dp),
+        )
     }
 }

@@ -130,7 +130,8 @@ private fun Modifier.showsSong(core: Core) = clickable(
 @Composable
 fun PlayerPanel(core: Core, openSettings: () -> Unit) {
     val player = core.player
-    val ready = core.session is Session.Ready
+    // Signed out, songs from elsewhere play: only connecting holds them.
+    val ready = core.session != Session.Connecting
     Column(
         Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -380,7 +381,7 @@ fun MiniPlayer(core: Core) {
         if (playing(player)) {
             GlyphButton(Glyph.Pause, "Pause", { core.apply(Action.TogglePause) })
         } else {
-            GlyphButton(Glyph.Play, "Play", { core.apply(Action.Play) }, enabled = core.session is Session.Ready)
+            GlyphButton(Glyph.Play, "Play", { core.apply(Action.Play) }, enabled = core.session != Session.Connecting)
         }
     }
 }

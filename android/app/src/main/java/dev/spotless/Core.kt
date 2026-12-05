@@ -249,10 +249,21 @@ class Core(private val context: Context, demo: Boolean = false) : Host {
     /** A Spotify Code's picture or a link shared to Spotless, opened once signed in. */
     private var shared: Action? = null
 
-    /** Opens in Browse what was picked or shared: now if signed in, otherwise once it is. */
+    /**
+     * Opens in Browse what was picked or shared: now if signed in or it's a
+     * MEGA folder's link, otherwise once signed in.
+     */
     fun openShared(action: Action) {
-        if (session is Session.Ready) apply(action) else shared = action
+        val mega = action is Action.OpenLink && dev.spotless.core.isMegaLink(action.link)
+        if (session is Session.Ready || mega) apply(action) else shared = action
     }
+
+    /** No one is signed in to Spotify (connecting is still signed in): its songs don't play. */
+    val signedOut: Boolean
+        get() = session.let { it == Session.SignedOut || it == Session.SigningIn || it is Session.Failed }
+
+    /** The first start's sign-in screen was passed by to open a MEGA folder, until the app closes. */
+    var withoutSpotify by mutableStateOf(false)
 
     /** Opens the Spotify Code in the picture at [uri], picked or shared, read off the main thread. */
     fun readCode(uri: Uri) {

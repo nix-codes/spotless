@@ -502,6 +502,18 @@ pub struct Song {
     pub album: Option<String>,
     /// Loved on Last.fm.
     pub loved: bool,
+    /// A Spotify song while no one is signed in to Spotify: it doesn't
+    /// play, so it's drawn dim.
+    pub asleep: bool,
+}
+
+/// No one is signed in to Spotify (connecting is still signed in): its
+/// songs don't play.
+fn signed_out(state: &State) -> bool {
+    matches!(
+        state.session,
+        SessionState::SignedOut | SessionState::SigningIn | SessionState::Failed(_)
+    )
 }
 
 /// A header over a run of songs.
@@ -565,6 +577,7 @@ pub(crate) fn playlist(state: &State, id: PlaylistId, find: Option<&str>) -> Opt
     let mut songs = Vec::with_capacity(entries.len());
     // The run shown last had a header: a plain one after it ends it.
     let mut after_header = false;
+    let signed_out = signed_out(state);
     for run in list.song_runs() {
         let shown: Vec<usize> = (run.start..run.start + run.len)
             .filter(|&index| {
@@ -597,6 +610,7 @@ pub(crate) fn playlist(state: &State, id: PlaylistId, find: Option<&str>) -> Opt
                 ends_run: ends_run && index == first,
                 album: list.album_beside(index, run.header),
                 loved: state.loved.track(&entry.track),
+                asleep: signed_out && entry.track.uri.is_spotify(),
             });
         }
     }

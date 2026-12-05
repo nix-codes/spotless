@@ -105,10 +105,14 @@ private fun Account(core: Core, close: () -> Unit) {
         val user = (core.session as? Session.Ready)?.user ?: ""
         Item("Spotify") { Value(user) }
         Item("") {
-            TextButton("SIGN OUT", {
-                close()
-                core.apply(Action.SignOut)
-            })
+            if (core.signedOut) {
+                TextButton("SIGN IN", { core.apply(Action.SignIn) })
+            } else {
+                TextButton("SIGN OUT", {
+                    close()
+                    core.apply(Action.SignOut)
+                })
+            }
         }
     }
 }

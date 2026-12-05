@@ -73,8 +73,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Screens(core: Core) {
     var settings by rememberSaveable { mutableStateOf(false) }
-    when (core.session) {
-        Session.SignedOut, Session.SigningIn, is Session.Failed -> SignInScreen(core)
+    // Signed out, the sign-in screen shows only while there are no songs at
+    // all, as at the first start, and until a MEGA folder is chosen instead.
+    val empty = core.tabs.tabs.all { it.songs == 0u }
+    when {
+        core.signedOut && empty && !core.withoutSpotify -> SignInScreen(core)
         else -> if (core.scanning) {
             BackHandler { core.scanning = false }
             Scanner(core)

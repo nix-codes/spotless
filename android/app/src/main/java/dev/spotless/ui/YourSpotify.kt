@@ -66,6 +66,7 @@ fun YourSpotify(core: Core, modifier: Modifier) {
     val yours = core.browse.yourSpotify
     Column(modifier) {
         UndoBar(core)
+        if (core.signedOut) return@Column SignInPrompt(core, "to see your playlists")
         when (val playlists = yours.playlists) {
             SpotifyPlaylists.Loading -> Note("Reading your playlists…")
             is SpotifyPlaylists.Failed -> Note(playlists.message)

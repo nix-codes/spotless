@@ -71,6 +71,13 @@ pub fn link_in(text: String) -> Option<String> {
         .map(String::from)
 }
 
+/// A public MEGA folder's link: it opens signed out of Spotify too.
+#[uniffi::export]
+pub fn is_mega_link(text: String) -> bool {
+    let text = text.trim();
+    spotless_core::browse::is_link(text) && spotless_core::spotify::parse_uri(text).is_err()
+}
+
 /// The number of the Spotify Code in a camera frame's greys (its Y plane,
 /// a byte a pixel, row by row), read on the phone, asking Spotify nothing:
 /// for `Action::LookUpCode`. None if there's no code to read in it.
@@ -1199,6 +1206,32 @@ mod tests {
     }
 
     #[test]
+    fn signed_out_spotify_songs_are_dim_and_mega_songs_are_not() {
+        let (spotless, root) = spotless("asleep");
+        // No account saved: the core says so once its backend has looked.
+        let start = std::time::Instant::now();
+        while spotless.session() != Session::SignedOut {
+            assert!(start.elapsed().as_secs() < 10, "never signed out");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            spotless.update();
+        }
+        let mega = Track {
+            uri: "mega:F:a#K".into(),
+            ..track()
+        };
+        spotless.apply(Action::OpenBrowse);
+        spotless.apply(Action::AddTracks {
+            tracks: vec![track(), mega],
+        });
+        let songs = spotless.playlist(0).unwrap().songs;
+        assert_eq!(
+            songs.iter().map(|s| s.asleep).collect::<Vec<_>>(),
+            [true, false]
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn playlists_made_and_renamed_show_in_the_tabs() {
         let (spotless, root) = spotless("tabs");
         let tabs = spotless.tabs();
@@ -1239,6 +1272,12 @@ mod tests {
             link_in(shared.into()).as_deref(),
             Some("https://mega.nz/folder/8YNQAIrL#v9xQHuAOSFPN0HcsJL6AKQ")
         );
+        assert!(is_mega_link(
+            "https://mega.nz/folder/8YNQAIrL#v9xQHuAOSFPN0HcsJL6AKQ".into()
+        ));
+        assert!(!is_mega_link(
+            "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC".into()
+        ));
     }
 
     #[test]
