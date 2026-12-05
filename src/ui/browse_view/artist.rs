@@ -13,7 +13,6 @@ use crate::action::{Actions, BrowseAction};
 use crate::ui::View;
 use crate::ui::widgets::{KeyTag, SMALL_HEIGHT, small_action, small_button, small_button_width};
 use spotless_core::browse::{AddAll, BrowseTab, Find, Loadable, Page};
-use spotless_core::lastfm;
 use spotless_core::model::ArtistRef;
 use spotless_core::model::catalog::{Discography, ReleaseTab};
 
@@ -62,9 +61,7 @@ pub(super) fn artist_page(
         ui.add_space(10.0);
     }
 
-    let similar_tab =
-        lastfm::is_key(&view.lastfm.api_key) || browse.similar_artists.contains_key(uri);
-    let similar = browse.similar && similar_tab;
+    let similar = browse.similar;
     let popular = browse.popular_shown();
     let releases = browse.releases_shown();
     // Where the row's last button ended, for ADD ALL to go after it.
@@ -87,13 +84,12 @@ pub(super) fn artist_page(
                 actions.push(BrowseAction::SetTab(tab));
             }
         }
-        if similar_tab
-            && small_button(ui, &palette, "SIMILAR", similar)
-                .on_hover_text(keys::shown(
-                    "Artists Last.fm's listeners play alongside this one (Alt+5)",
-                ))
-                .key_tag("Alt+5")
-                .clicked()
+        if small_button(ui, &palette, "SIMILAR", similar)
+            .on_hover_text(keys::shown(
+                "Artists ListenBrainz's listeners play alongside this one (Alt+5)",
+            ))
+            .key_tag("Alt+5")
+            .clicked()
         {
             actions.push(BrowseAction::ShowSimilar(discography.artist.clone()));
         }
@@ -260,12 +256,14 @@ pub(super) fn artist_row(
 /// The artist page's similar artists, each opened on Spotify by name.
 fn similar_artists(ui: &mut Ui, view: &View, nav: &mut Nav, uri: &str, actions: &mut Actions) {
     let names = match view.browse.similar_artists.get(uri) {
-        None | Some(Loadable::Loading) => return note(ui, view, "Asking Last.fm…"),
+        None | Some(Loadable::Loading) => {
+            return note(ui, view, "Asking MusicBrainz and ListenBrainz…");
+        }
         Some(Loadable::Failed(error)) => return note(ui, view, error),
         Some(Loadable::Ready(names)) => names,
     };
     if names.is_empty() {
-        return note(ui, view, "Last.fm knows no artists like this one.");
+        return note(ui, view, "ListenBrainz knows no artists like this one.");
     }
     let palette = view.palette;
     let finding = view.browse.finding.as_ref().map(|(name, _)| name.as_str());
@@ -290,7 +288,7 @@ fn similar_artists(ui: &mut Ui, view: &View, nav: &mut Nav, uri: &str, actions: 
     note(
         ui,
         view,
-        "From Last.fm: what its listeners play alongside this artist.",
+        "From ListenBrainz: what its listeners play alongside this artist.",
     );
 }
 

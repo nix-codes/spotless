@@ -115,7 +115,7 @@ impl Lookups {
             .iter()
             .find_map(|song| self.isrcs.get(song).cloned().flatten());
         match isrc {
-            Some(isrc) => Next::Ask(isrc, self.not_before.map_or(now, |at| at.max(now))),
+            Some(isrc) => Next::Ask(isrc, self.ready_at(now)),
             None => Next::Idle,
         }
     }
@@ -131,24 +131,14 @@ impl Lookups {
         at: Instant,
         now: u64,
     ) -> Vec<(SongUri, Entry)> {
-        let recordings = match answer {
-            Ok(recordings) => recordings,
-            Err(later) => {
-                self.failures += 1;
-                let wait = match later.wait {
-                    Some(said) => said.max(GAP),
-                    None => GAP * 2u32.saturating_pow(self.failures.min(16)),
-                };
-                self.not_before = Some(at + wait.min(MOST));
-                return Vec::new();
-            }
+        self.asked(answer.as_ref().err(), at);
+        let Ok(recordings) = answer else {
+            return Vec::new();
         };
-        self.failures = 0;
-        self.not_before = Some(at + GAP);
         let entry = match <[Recording; 1]>::try_from(recordings) {
             Ok([recording]) => Entry::Found {
                 recording: recording.id,
-                artists: recording.artists,
+                artists: recording.artists.into_iter().map(|a| a.id).collect(),
                 by: By::Isrc,
             },
             Err(recordings) if recordings.is_empty() => Entry::NotFound { date: now },
@@ -161,6 +151,28 @@ impl Lookups {
         self.pending = left;
         self.tidy();
         done.into_iter().map(|song| (song, entry.clone())).collect()
+    }
+
+    /// When the next request may go, at `now` or later.
+    pub fn ready_at(&self, now: Instant) -> Instant {
+        self.not_before.map_or(now, |at| at.max(now))
+    }
+
+    /// A request answered at `at`, or not (`later`): the next waits a
+    /// request's gap, or as long as MusicBrainz said (a gap at least), or
+    /// else longer each time it fails.
+    pub fn asked(&mut self, later: Option<&Later>, at: Instant) {
+        let Some(later) = later else {
+            self.failures = 0;
+            self.not_before = Some(at + GAP);
+            return;
+        };
+        self.failures += 1;
+        let wait = match later.wait {
+            Some(said) => said.max(GAP),
+            None => GAP * 2u32.saturating_pow(self.failures.min(16)),
+        };
+        self.not_before = Some(at + wait.min(MOST));
     }
 
     /// Songs left to look up.
@@ -178,6 +190,7 @@ impl Lookups {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::musicbrainz::api::Artist;
 
     fn songs<const N: usize>(ids: [&str; N]) -> [SongUri; N] {
         ids.map(SongUri::spotify)
@@ -186,7 +199,10 @@ mod tests {
     fn recording(id: &str) -> Recording {
         Recording {
             id: id.into(),
-            artists: vec![format!("{id}-artist")],
+            artists: vec![Artist {
+                id: format!("{id}-artist"),
+                name: String::new(),
+            }],
         }
     }
 

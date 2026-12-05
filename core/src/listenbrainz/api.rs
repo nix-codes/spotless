@@ -1,9 +1,9 @@
 //! ListenBrainz's API: checking the user's token, sending what plays,
 //! reading the songs loved, finding a song's recording by its names, and
-//! loving it.
+//! loving it; and an artist's similar artists.
 //!
-//! Every call carries the user token from their ListenBrainz settings
-//! page; there is no app key or secret.
+//! Every call about the user carries the user token from their
+//! ListenBrainz settings page; there is no app key or secret.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -22,6 +22,12 @@ pub const SPOTIFY_BATCH: usize = 200;
 /// Listens sent in one call; ListenBrainz takes up to 1000.
 pub const BATCH: usize = 100;
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// How the similar artists are worked out: from listening sessions, as
+/// ListenBrainz's own artist pages do.
+const SIMILAR_ALGORITHM: &str =
+    "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30";
+/// Similar artists given, at most.
+pub const SIMILAR_SHOWN: usize = 30;
 
 /// A user token: a UUID, 36 characters with its dashes.
 pub fn is_token(text: &str) -> bool {
@@ -297,6 +303,33 @@ fn spotify_answer(body: &Value) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// Artists ListenBrainz's listeners play alongside the artist with this
+/// MBID, closest first, by name; up to [`SIMILAR_SHOWN`].
+pub async fn similar_artists(http: &reqwest::Client, mbid: &str) -> Result<Vec<String>, Failure> {
+    let body = answer(
+        http.get(format!("{LABS_URL}/similar-artists/json"))
+            .query(&[("artist_mbids", mbid), ("algorithm", SIMILAR_ALGORITHM)]),
+    )
+    .await?;
+    Ok(similar_names(&body, mbid))
+}
+
+/// The names in a `similar-artists` answer, once each, without the artist
+/// asked about.
+fn similar_names(body: &Value, mbid: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    body.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|artist| artist["artist_mbid"].as_str() != Some(mbid))
+        .filter_map(|artist| artist["name"].as_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && seen.insert(super::name_key(name)))
+        .take(SIMILAR_SHOWN)
+        .map(String::from)
+        .collect()
+}
+
 async fn submit(http: &reqwest::Client, token: &str, payload: &Value) -> Result<(), Failure> {
     answer(
         http.post(format!("{API_URL}/submit-listens"))
@@ -500,5 +533,23 @@ mod tests {
         assert!(matches!(failure(429, String::new()), Some(Failure::Later(_))));
         assert!(matches!(failure(503, String::new()), Some(Failure::Later(_))));
         assert!(matches!(failure(400, String::new()), Some(Failure::Refused(_))));
+    }
+
+    #[test]
+    fn similar_artists_come_once_each_without_the_artist() {
+        // Shortened from ListenBrainz's answer for Radiohead.
+        let body = json!([
+            { "artist_mbid": "nirvana", "name": "Nirvana", "score": 11156 },
+            { "artist_mbid": "radiohead", "name": "Radiohead", "score": 11000 },
+            { "artist_mbid": "muse", "name": "Muse ", "score": 10286 },
+            { "artist_mbid": "other-muse", "name": "MUSE", "score": 900 },
+            { "artist_mbid": "nameless", "score": 10 }
+        ]);
+        assert_eq!(similar_names(&body, "radiohead"), ["Nirvana", "Muse"]);
+        let many: Vec<Value> = (0..100)
+            .map(|n| json!({ "artist_mbid": format!("{n}"), "name": format!("Band {n}") }))
+            .collect();
+        assert_eq!(similar_names(&Value::from(many), "x").len(), SIMILAR_SHOWN);
+        assert!(similar_names(&json!({}), "x").is_empty());
     }
 }

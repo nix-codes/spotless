@@ -137,18 +137,17 @@ impl Controller {
                 ) {
                     return;
                 }
-                let api_key = self.state.lastfm.api_key.clone();
-                if !crate::lastfm::api::is_key(&api_key) {
-                    browse.similar_artists.insert(
-                        artist.uri,
-                        Loadable::Failed("Similar artists come from Last.fm: add its API key in Settings, Last.fm.".into()),
-                    );
-                    return;
-                }
+                // Its most played songs, to find it on MusicBrainz by.
+                let songs = match browse.artists.get(&artist.uri) {
+                    Some(Loadable::Ready(discography)) => {
+                        discography.popular.iter().map(|song| song.uri.clone()).collect()
+                    }
+                    _ => Vec::new(),
+                };
                 browse
                     .similar_artists
                     .insert(artist.uri.clone(), Loadable::Loading);
-                self.send(Command::SimilarArtists { artist, api_key });
+                self.send(Command::SimilarArtists { artist, songs });
             }
             BrowseAction::OpenSimilar(name) => {
                 // Without search, the search page says how to set it up.

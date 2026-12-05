@@ -106,6 +106,11 @@ impl Paths {
         self.config.join("musicbrainz.json")
     }
 
+    /// Artists' MusicBrainz IDs, by their Spotify URIs.
+    pub fn musicbrainz_artists(&self) -> PathBuf {
+        self.config.join("musicbrainz-artists.json")
+    }
+
     /// Songs loved on Last.fm, found on Spotify; deleted.
     pub fn lastfm_found(&self) -> PathBuf {
         self.config.join("lastfm-found.json")

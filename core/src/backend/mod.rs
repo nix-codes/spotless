@@ -61,10 +61,11 @@ pub(crate) enum Command {
     },
     /// An artist's discography, by artist URI.
     Discography(String),
-    /// Artists like this one, from Last.fm with this API key.
+    /// Artists like this one, from ListenBrainz; `songs` are its most
+    /// played, to find it on MusicBrainz by.
     SimilarArtists {
         artist: ArtistRef,
-        api_key: String,
+        songs: Vec<SongUri>,
     },
     /// The Spotify artist with this name, for a similar artist opened.
     FindArtist(String),

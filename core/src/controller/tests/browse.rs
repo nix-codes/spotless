@@ -169,6 +169,57 @@ fn a_find_on_an_artist_page_reads_its_tabs_songs_and_a_new_page_closes_it() {
 }
 
 #[test]
+fn similar_artists_are_asked_for_once_by_the_artists_most_played_songs() {
+    let mut rig = Rig::new("similar-asked");
+    let discography = crate::demo::discography();
+    let artist = discography.artist.clone();
+    let popular: Vec<crate::model::SongUri> = discography.popular.iter().map(|s| s.uri.clone()).collect();
+    assert!(!popular.is_empty());
+    rig.controller
+        .apply(BrowseAction::OpenArtist(artist.clone()));
+    rig.tell(Event::Discography {
+        artist: artist.uri.clone(),
+        result: Ok(discography),
+    });
+    rig.sent();
+    // No Last.fm key needed.
+    rig.controller
+        .apply(BrowseAction::ShowSimilar(artist.clone()));
+    let asked: Vec<Vec<crate::model::SongUri>> = rig
+        .sent()
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::SimilarArtists { artist: a, songs } if a == artist => Some(songs),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, [popular]);
+    // Asked again only once it failed.
+    rig.controller
+        .apply(BrowseAction::ShowSimilar(artist.clone()));
+    assert!(rig.sent().is_empty());
+    rig.tell(Event::SimilarArtists {
+        artist: artist.uri.clone(),
+        result: Err("MusicBrainz is busy: press SIMILAR to try again.".into()),
+    });
+    rig.controller
+        .apply(BrowseAction::ShowSimilar(artist.clone()));
+    assert!(
+        rig.sent()
+            .iter()
+            .any(|c| matches!(c, Command::SimilarArtists { .. }))
+    );
+    rig.tell(Event::SimilarArtists {
+        artist: artist.uri.clone(),
+        result: Ok(vec!["Tycho".into()]),
+    });
+    assert_eq!(
+        rig.controller.state().browse.similar_artists.get(&artist.uri),
+        Some(&Loadable::Ready(vec!["Tycho".to_string()]))
+    );
+}
+
+#[test]
 fn a_similar_artist_opens_once_found_unless_the_user_moved_on() {
     let mut rig = Rig::new("similar");
     let artist = |name: &str| ArtistRef {

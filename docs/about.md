@@ -148,8 +148,10 @@ Spotify only allows playback in other apps for Premium accounts.
   Last.fm link only hears of what plays through Spotify Connect, which
   Spotless's playlists stay out of so they never take over your account's
   queue.
-  Listens made offline are sent later. The same API key gives an artist's
-  page **Similar**: the artists Last.fm's listeners play alongside it.
+  Listens made offline are sent later.
+- **Similar artists**: an artist's page shows the artists
+  ListenBrainz's listeners play alongside it, the artist found on
+  MusicBrainz by its songs' ISRCs. No account needed.
 - **Made for the keyboard.** Everything works without the mouse: playback,
   moving between tabs and through playlists, searching and browsing an
   artist's albums, adding them, and Settings. F1 lists the keys; held

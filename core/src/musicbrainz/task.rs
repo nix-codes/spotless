@@ -1,6 +1,7 @@
 //! The lookup task: reads the songs' ISRCs from Spotify and asks
 //! MusicBrainz about them at its pace, by the rules in `lookups.rs`,
-//! keeping what it learns in `musicbrainz.json`.
+//! keeping what it learns in `musicbrainz.json`; and finds artists, for
+//! their similar artists, by the rules in `artists.rs`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,7 +11,8 @@ use librespot_core::session::Session;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
-use super::api;
+use super::api::{self, Later};
+use super::artists::{self, Artists, Miss, SONGS_TRIED};
 use super::cache::{By, Cache, Entry};
 use super::lookups::{Lookups, Next};
 use crate::model::SongUri;
@@ -22,6 +24,11 @@ const SAVE_EVERY: Duration = Duration::from_secs(30);
 /// Refusals in a row the log tells of: MusicBrainz sheds some requests
 /// when busy, each answered on the next try, and those aren't news.
 const REFUSALS_TOLD: u32 = 5;
+/// Tries for each request while finding an artist, someone waiting.
+const ARTIST_TRIES: u32 = 4;
+/// The longest wait for MusicBrainz while finding an artist: longer, and
+/// it's busy for now.
+const ARTIST_WAIT: Duration = Duration::from_secs(10);
 
 /// Songs' recordings found, by the songs' URIs: all of them at the start,
 /// then each as it's found.
@@ -35,6 +42,12 @@ enum Message {
         song: SongUri,
         recording: String,
         artists: Vec<String>,
+    },
+    Artist {
+        uri: String,
+        name: String,
+        songs: Vec<SongUri>,
+        answer: oneshot::Sender<Result<String, Miss>>,
     },
 }
 
@@ -66,6 +79,20 @@ impl MusicBrainz {
         answered.await.ok().flatten()
     }
 
+    /// The MBID of the Spotify artist with this URI and name, whose most
+    /// played songs are `songs`: as known, or looked up at once.
+    pub async fn artist(&self, uri: String, name: String, songs: Vec<SongUri>) -> Result<String, Miss> {
+        let (answer, answered) = oneshot::channel();
+        let message = Message::Artist {
+            uri,
+            name,
+            songs,
+            answer,
+        };
+        self.sender.send(message).map_err(|_| Miss::Busy)?;
+        answered.await.unwrap_or(Err(Miss::Busy))
+    }
+
     /// The song's recording, as ListenBrainz's lookup found it by the
     /// song's names, to keep.
     pub fn learnt(&self, song: SongUri, recording: String, artists: Vec<String>) {
@@ -82,6 +109,7 @@ pub fn start(paths: &Paths, notify: Notify) -> MusicBrainz {
     let (sender, receiver) = unbounded_channel();
     let task = Task {
         cache: Cache::load(paths),
+        artists: Artists::load(paths),
         lookups: Lookups::default(),
         session: None,
         http: reqwest::Client::new(),
@@ -97,6 +125,7 @@ pub fn start(paths: &Paths, notify: Notify) -> MusicBrainz {
 
 struct Task {
     cache: Cache,
+    artists: Artists,
     lookups: Lookups,
     session: Option<Session>,
     http: reqwest::Client,
@@ -139,6 +168,9 @@ impl Task {
                     Some(Message::Resolve(song, answer)) => self.resolve(song, answer).await,
                     Some(Message::Learnt { song, recording, artists }) => {
                         self.learnt(song, recording, artists);
+                    }
+                    Some(Message::Artist { uri, name, songs, answer }) => {
+                        let _ = answer.send(self.artist(uri, name, songs).await);
                     }
                     None => break,
                 },
@@ -193,6 +225,81 @@ impl Task {
         self.cache.save();
         self.saved = Instant::now();
         (self.notify)(vec![(song, recording)]);
+    }
+
+    /// The artist's MBID, as known or looked up now, and kept unless
+    /// MusicBrainz couldn't answer.
+    async fn artist(&mut self, uri: String, name: String, songs: Vec<SongUri>) -> Result<String, Miss> {
+        if let Some(entry) = self.artists.known(&uri, unix_now()) {
+            return entry.artist();
+        }
+        let entry = self.find_artist(&name, songs).await?;
+        let found = entry.artist();
+        log::info!("MusicBrainz: artist {name}: {found:?}");
+        self.artists.insert(uri, entry);
+        found
+    }
+
+    /// Finds the artist by its songs' ISRCs, then by its name.
+    async fn find_artist(&mut self, name: &str, songs: Vec<SongUri>) -> Result<artists::Entry, Miss> {
+        let songs: Vec<SongUri> = songs
+            .into_iter()
+            .filter(SongUri::is_spotify)
+            .take(SONGS_TRIED)
+            .collect();
+        let read = match &self.session {
+            Some(session) if !songs.is_empty() => catalog::isrcs(session, &songs)
+                .await
+                .inspect_err(|error| log::info!("MusicBrainz: artist's ISRCs unread: {error:#}"))
+                .unwrap_or_default(),
+            _ => HashMap::new(),
+        };
+        let isrcs = songs
+            .iter()
+            .filter_map(|song| read.get(song)?.as_deref().and_then(api::isrc));
+        for isrc in isrcs {
+            let recordings = self
+                .paced(|http| {
+                    let isrc = isrc.clone();
+                    async move { api::by_isrc(&http, &isrc).await }
+                })
+                .await?;
+            if let Some(artist) = artists::credited(&recordings, name) {
+                return Ok(artists::Entry::Found { artist });
+            }
+        }
+        let name_owned = name.to_owned();
+        let found = self
+            .paced(|http| {
+                let name = name_owned.clone();
+                async move { api::artists_named(&http, &name).await }
+            })
+            .await?;
+        Ok(artists::named(&found, name, unix_now()))
+    }
+
+    /// Asks MusicBrainz at its pace, again when it's busy, while someone
+    /// waits: busy if it doesn't answer soon.
+    async fn paced<T, F, Fut>(&mut self, ask: F) -> Result<T, Miss>
+    where
+        F: Fn(reqwest::Client) -> Fut,
+        Fut: Future<Output = Result<T, Later>>,
+    {
+        for _ in 0..ARTIST_TRIES {
+            let now = Instant::now();
+            let at = self.lookups.ready_at(now);
+            if at - now > ARTIST_WAIT {
+                break;
+            }
+            tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
+            let answer = ask(self.http.clone()).await;
+            self.lookups.asked(answer.as_ref().err(), Instant::now());
+            match answer {
+                Ok(answer) => return Ok(answer),
+                Err(later) => log::debug!("MusicBrainz: {}; asking again", later.why),
+            }
+        }
+        Err(Miss::Busy)
     }
 
     /// Answers the songs being loved whose lookup is done.

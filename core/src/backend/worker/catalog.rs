@@ -1,13 +1,13 @@
 //! The worker's part in reading Spotify's catalogue: links, search (with
 //! its own approval), artists, albums and covers, and similar artists
-//! from Last.fm.
+//! from ListenBrainz, the artist found on MusicBrainz.
 
 use super::Worker;
 use crate::backend::{Command, Event};
 use crate::backend::{Emit, SearchState};
 use crate::browser::Browser;
-use crate::lastfm;
 use crate::listenbrainz::{self, LovedSong};
+use crate::musicbrainz::Miss;
 use crate::spotify::{catalog, code};
 use crate::spotify::webapi::WebApi;
 use std::sync::Arc;
@@ -118,13 +118,34 @@ impl Worker {
                     Event::Discography { artist, result }
                 });
             }
-            Command::SimilarArtists { artist, api_key } => {
+            Command::SimilarArtists { artist, songs } => {
+                let Some(musicbrainz) = self.musicbrainz.clone() else {
+                    return;
+                };
                 let http = self.http.clone();
                 let emit = Arc::clone(&self.emit);
                 tokio::spawn(async move {
-                    let result = lastfm::api::similar_artists(&http, &api_key, &artist.name)
-                        .await
-                        .map_err(|e| e.to_string());
+                    let found = musicbrainz
+                        .artist(artist.uri.clone(), artist.name.clone(), songs)
+                        .await;
+                    let result = match found {
+                        Ok(mbid) => listenbrainz::api::similar_artists(&http, &mbid)
+                            .await
+                            .map_err(|e| e.to_string()),
+                        Err(miss) => Err(match miss {
+                            Miss::NotFound => format!(
+                                "MusicBrainz doesn't know {}, so ListenBrainz can't say who's like them.",
+                                artist.name
+                            ),
+                            Miss::Several => format!(
+                                "MusicBrainz knows more than one {}, so which is unclear.",
+                                artist.name
+                            ),
+                            Miss::Busy => {
+                                "MusicBrainz is busy: press SIMILAR to try again.".to_string()
+                            }
+                        }),
+                    };
                     emit(Event::SimilarArtists {
                         artist: artist.uri,
                         result,
