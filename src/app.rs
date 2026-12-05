@@ -80,7 +80,12 @@ impl App {
         let palette = Palette::CLASSIC;
         palette.apply(&cc.egui_ctx);
         ui::deck::install_fonts(&cc.egui_ctx);
-        cc.egui_ctx.set_zoom_factor(settings.zoom);
+        // Set as it is, not as a change: egui scales the screen it had by a
+        // change, and before the first frame that's a stand-in 10,000
+        // pixels square, so the first frame was laid out on it and a
+        // playlist opened at the top instead of at its song.
+        cc.egui_ctx
+            .options_mut(|options| options.zoom_factor = settings.zoom);
         // Maximised from the start, the window manager would not take it.
         if settings.window.is_some_and(|place| place.maximized) {
             cc.egui_ctx
