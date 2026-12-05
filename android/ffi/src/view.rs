@@ -152,7 +152,7 @@ pub struct NowPlaying {
     pub uri: String,
     pub title: String,
     pub artists: String,
-    /// The first artist, as Last.fm knows the song by.
+    /// The first artist, as the scrobbling services know the song by.
     pub main_artist: String,
     pub album: String,
     pub duration_ms: u32,
@@ -175,9 +175,8 @@ pub struct Player {
     /// Paused for want of a connection to Spotify; it goes on when there
     /// is one again.
     pub offline: bool,
-    /// While Last.fm is connected and a song is shown, not loading:
-    /// whether it's loved there, for the display's heart.
-    pub loved: Option<bool>,
+    /// The display's heart, while a song is shown, not loading.
+    pub heart: Option<Heart>,
     /// The SCROBBLED lamp, while a song is playing or paused.
     pub scrobble: Option<Scrobble>,
     /// The sound comes from this phone: a song is loaded, and it's not
@@ -215,17 +214,29 @@ pub(crate) fn player(state: &State) -> Player {
             .or(state.offline_list())
             .map(|id| id.0),
         offline: state.offline,
-        loved: snapshot
+        heart: snapshot
             .track
             .as_ref()
-            .filter(|_| lastfm_connected(state) && snapshot.status != playback::Status::Loading)
-            .map(|track| state.loved.playing(track)),
+            .filter(|_| snapshot.status != playback::Status::Loading)
+            .map(|track| match listenbrainz_connected(state) {
+                false => Heart::Unset,
+                true if state.loved.playing(track) => Heart::Loved,
+                true => Heart::NotLoved,
+            }),
         scrobble: scrobble(state),
         here: state.waiting().is_none()
             && (!state.spotify_playing()
                 || state.spotify_starting.is_some()
                 || state.spotify.as_ref().is_some_and(|queue| queue.here)),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Heart {
+    /// ListenBrainz isn't connected: dim, saying how to.
+    Unset,
+    Loved,
+    NotLoved,
 }
 
 /// The SCROBBLED lamp: how the song playing stands with the scrobbling
@@ -879,12 +890,12 @@ pub struct OpenedCode {
 }
 
 /// Browse's tabs: the catalogue, searched, the account's own Spotify
-/// playlists, and the songs loved on Last.fm.
+/// playlists, and the songs loved on ListenBrainz.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum BrowseTab {
     Search,
     Spotify,
-    LastFm,
+    Loved,
 }
 
 impl From<BrowseTab> for core_browse::BrowseTab {
@@ -892,12 +903,13 @@ impl From<BrowseTab> for core_browse::BrowseTab {
         match tab {
             BrowseTab::Search => Self::Search,
             BrowseTab::Spotify => Self::Spotify,
-            BrowseTab::LastFm => Self::Loved,
+            BrowseTab::Loved => Self::Loved,
         }
     }
 }
 
-/// A song loved on Last.fm, known there only by its artist and title.
+/// A song loved on ListenBrainz, as LOVED lists it: the core knows the
+/// rest, to find it on Spotify and unlove it by.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct LovedSong {
     pub artist: String,
@@ -929,28 +941,54 @@ impl From<LovedSong> for CoreLovedSong {
     }
 }
 
-/// LAST.FM: the songs loved there, by artist and then title.
+/// LOVED: the songs loved on ListenBrainz, by artist and then title.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct LovedSongs {
-    /// The Last.fm account.
-    pub user: String,
+    /// The ListenBrainz account; None while it isn't connected, and LOVED
+    /// says how to connect it.
+    pub user: Option<String>,
     pub songs: Vec<LovedSong>,
 }
 
-fn lastfm_connected(state: &State) -> bool {
-    matches!(state.lastfm.status, LastFmStatus::Connected { .. })
+fn listenbrainz_connected(state: &State) -> bool {
+    matches!(
+        state.listenbrainz.status,
+        ListenBrainzStatus::Connected { .. }
+    )
 }
 
-/// LAST.FM, while it's there: Last.fm is connected, and search set up to
-/// find its songs on Spotify.
+/// LOVED, while it's there: search is set up to find its songs on Spotify.
 fn loved_songs(state: &State) -> Option<LovedSongs> {
-    let LastFmStatus::Connected { user } = &state.lastfm.status else {
-        return None;
+    let user = match &state.listenbrainz.status {
+        ListenBrainzStatus::Connected { user } => Some(user.clone()),
+        _ => None,
     };
     (state.search != CoreSearchState::NoApp).then(|| LovedSongs {
-        user: user.clone(),
+        user,
         songs: state.loved.songs().iter().map(Into::into).collect(),
     })
+}
+
+/// A song to love or unlove: where it is, and who and what it is.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Lovable {
+    pub uri: String,
+    /// The first credited.
+    pub artist: String,
+    pub title: String,
+    /// The album's name, or empty.
+    pub album: String,
+}
+
+impl From<Lovable> for spotless_core::listenbrainz::Lovable {
+    fn from(song: Lovable) -> Self {
+        Self {
+            uri: song.uri.into(),
+            artist: song.artist,
+            title: song.title,
+            album: song.album,
+        }
+    }
 }
 
 /// One of the account's Spotify playlists, or Liked Songs.
@@ -1240,7 +1278,7 @@ pub(crate) fn browse(state: &State) -> BrowseView {
             core_browse::BrowseTab::Search => BrowseTab::Search,
             core_browse::BrowseTab::Spotify => BrowseTab::Spotify,
             // SEARCH in its place while it isn't there.
-            core_browse::BrowseTab::Loved if loved.is_some() => BrowseTab::LastFm,
+            core_browse::BrowseTab::Loved if loved.is_some() => BrowseTab::Loved,
             core_browse::BrowseTab::Loved => BrowseTab::Search,
         },
         page,

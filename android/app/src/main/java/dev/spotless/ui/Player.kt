@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.spotless.Core
 import dev.spotless.core.Action
+import dev.spotless.core.Heart
+import dev.spotless.core.Lovable
 import dev.spotless.core.Player
 import dev.spotless.core.Session
 import dev.spotless.core.Status
@@ -148,9 +150,9 @@ fun PlayerPanel(core: Core, openSettings: () -> Unit) {
                     Line(info, mono(13.sp, Classic.dim))
                 }
             }
-            if (player.loved != null || player.scrobble != null) {
+            if (player.heart != null || player.scrobble != null) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Heart(core)
+                    LoveHeart(core, openSettings)
                     Lamp(core, openSettings)
                 }
             }
@@ -196,32 +198,81 @@ fun PlayerPanel(core: Core, openSettings: () -> Unit) {
 }
 
 /**
- * While Last.fm is connected, the display's heart: full while the song is
- * loved there; a tap loves it or unloves it.
+ * The display's heart: full while the song is loved on ListenBrainz; a tap
+ * loves it or unloves it. Dim while ListenBrainz isn't connected, and a
+ * tap says how to connect it.
  */
 @Composable
-private fun Heart(core: Core) {
+private fun LoveHeart(core: Core, openSettings: () -> Unit) {
     val player = core.player
-    val loved = player.loved ?: return
+    val heart = player.heart ?: return
     val track = player.track ?: return
+    val loved = heart == Heart.LOVED
+    var told by remember { mutableStateOf(false) }
     Box(
         Modifier
             .size(44.dp)
-            .clickable(onClickLabel = if (loved) "Unlove on Last.fm" else "Love on Last.fm") {
-                core.apply(Action.SetLoved(track.mainArtist, track.title, !loved))
+            .clickable(onClickLabel = if (loved) "Unlove on ListenBrainz" else "Love on ListenBrainz") {
+                if (heart == Heart.UNSET) {
+                    told = !told
+                } else {
+                    val song = Lovable(track.uri, track.mainArtist, track.title, track.album)
+                    core.apply(Action.SetLoved(listOf(song), !loved))
+                }
             }
-            .semantics { contentDescription = if (loved) "Loved on Last.fm" else "Not loved on Last.fm" },
+            .semantics {
+                contentDescription = when (heart) {
+                    Heart.UNSET -> "ListenBrainz isn't connected"
+                    Heart.LOVED -> "Loved on ListenBrainz"
+                    Heart.NOT_LOVED -> "Not loved on ListenBrainz"
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(24.dp).drawBehind { glyph(if (loved) Glyph.Heart else Glyph.Unloved, if (loved) Classic.lcd else Classic.dim) })
+        val colour = when (heart) {
+            Heart.UNSET -> Classic.dim.copy(alpha = 0.4f)
+            Heart.LOVED -> Classic.lcd
+            Heart.NOT_LOVED -> Classic.dim
+        }
+        Box(Modifier.size(24.dp).drawBehind { glyph(if (loved) Glyph.Heart else Glyph.Unloved, colour) })
+        if (told) {
+            Told("Connect ListenBrainz in Settings, Scrobbling, to see your loves.", { told = false }, openSettings)
+        }
+    }
+}
+
+/** How long a tap's popup stays. */
+private const val TOLD_MS = 6_000L
+
+/**
+ * What a tap on the heart or the lamp tells, below it, for a few seconds,
+ * with [openSettings]' SETTINGS when it's given.
+ */
+@Composable
+private fun Told(text: String, dismiss: () -> Unit, openSettings: (() -> Unit)? = null) {
+    LaunchedEffect(Unit) {
+        delay(TOLD_MS)
+        dismiss()
+    }
+    Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, 60), onDismissRequest = dismiss) {
+        Column(
+            Modifier.widthIn(max = 280.dp).background(Classic.frame).bevel().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BasicText(text, style = label(12.sp, Classic.chrome, 0.02.em))
+            if (openSettings != null) {
+                TextButton("SETTINGS", {
+                    dismiss()
+                    openSettings()
+                })
+            }
+        }
     }
 }
 
 /** How long each blink of the lamp, on and off, lasts when a service first has the listen: three of them. */
 private const val LAMP_BLINK_MS = 200L
 private const val LAMP_BLINKS = 3
-/** How long the lamp's popup stays when it's tapped. */
-private const val LAMP_TIP_MS = 6_000L
 
 /**
  * The SCROBBLED lamp under the heart, while a song is loaded: dim until the
@@ -254,12 +305,6 @@ private fun Lamp(core: Core, openSettings: () -> Unit) {
         else -> dim
     }
     var told by remember { mutableStateOf(false) }
-    LaunchedEffect(told) {
-        if (told) {
-            delay(LAMP_TIP_MS)
-            told = false
-        }
-    }
     Box {
         BasicText(
             "SCROBBLED",
@@ -269,20 +314,7 @@ private fun Lamp(core: Core, openSettings: () -> Unit) {
             mono(9.sp, colour),
         )
         if (told) {
-            Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, 60), onDismissRequest = { told = false }) {
-                Column(
-                    Modifier.widthIn(max = 280.dp).background(Classic.frame).bevel().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    BasicText(lamp.tip, style = label(12.sp, Classic.chrome, 0.02.em))
-                    if (lamp.light == ScrobbleLight.UNSET) {
-                        TextButton("SETTINGS", {
-                            told = false
-                            openSettings()
-                        })
-                    }
-                }
-            }
+            Told(lamp.tip, { told = false }, openSettings.takeIf { lamp.light == ScrobbleLight.UNSET })
         }
     }
 }

@@ -82,6 +82,31 @@ pub fn code_in_frame(width: u32, height: u32, greys: Vec<u8>) -> Option<u64> {
     })
 }
 
+/// The loved songs an action names, as the core knows them: with the
+/// recording, Spotify IDs and loves the app's copies don't carry, to find
+/// them on Spotify and unlove them by.
+fn loved_in_full(
+    action: &mut spotless_core::action::Action,
+    loved: &spotless_core::listenbrainz::Loved,
+) {
+    use spotless_core::action::{Action as Core, LovedAction};
+    use spotless_core::listenbrainz::LovedSong;
+    let full = |song: &mut LovedSong| {
+        if let Some(known) = loved.songs().iter().find(|known| known.key() == song.key()) {
+            *song = known.clone();
+        }
+    };
+    match action {
+        Core::Loved(
+            LovedAction::AddLoved(songs)
+            | LovedAction::UnloveLoved(songs)
+            | LovedAction::DropLoved(songs, _),
+        ) => songs.iter_mut().for_each(full),
+        Core::Loved(LovedAction::PlayLoved(song)) => full(song),
+        _ => {}
+    }
+}
+
 /// A ListenBrainz user token, as its settings page shows it: 36 letters,
 /// digits and dashes.
 #[uniffi::export]
@@ -166,7 +191,9 @@ impl Spotless {
         if matches!(action, Action::OpenBrowse) && controller.state().browse.open {
             return;
         }
-        controller.apply(spotless_core::action::Action::from(action));
+        let mut action = spotless_core::action::Action::from(action);
+        loved_in_full(&mut action, &controller.state().loved);
+        controller.apply(action);
     }
 
     /// Takes in the core's news, and saves once changes have rested. Returns
@@ -312,13 +339,15 @@ pub enum Action {
         token: String,
     },
     DisconnectListenBrainz,
-    /// Loves a song on ListenBrainz, by its first artist and title, or
-    /// doesn't any more. Known by its names alone, it's found by
-    /// ListenBrainz's lookup, not by its ISRC.
+    /// Loves the songs on ListenBrainz, or unloves them: those not so
+    /// already.
     SetLoved {
-        artist: String,
-        title: String,
+        songs: Vec<Lovable>,
         loved: bool,
+    },
+    /// Unloves songs LOVED lists.
+    UnloveLoved {
+        songs: Vec<LovedSong>,
     },
     /// From the next start.
     SetAudioCache {
@@ -604,22 +633,16 @@ impl From<Action> for spotless_core::action::Action {
                 ListenBrainzAction::ConnectListenBrainz(token).into()
             }
             Action::DisconnectListenBrainz => ListenBrainzAction::DisconnectListenBrainz.into(),
-            Action::SetLoved {
-                artist,
-                title,
-                loved,
-            } => {
-                let song = vec![spotless_core::listenbrainz::Lovable {
-                    uri: String::new().into(),
-                    artist,
-                    title,
-                    album: String::new(),
-                }];
+            Action::SetLoved { songs, loved } => {
+                let songs = songs.into_iter().map(Into::into).collect();
                 match loved {
-                    true => LovedAction::Love(song),
-                    false => LovedAction::Unlove(song),
+                    true => LovedAction::Love(songs),
+                    false => LovedAction::Unlove(songs),
                 }
                 .into()
+            }
+            Action::UnloveLoved { songs } => {
+                LovedAction::UnloveLoved(songs.into_iter().map(Into::into).collect()).into()
             }
             Action::SetAudioCache { on } => SettingsAction::SetAudioCache(on).into(),
             Action::SetAudioCacheSize { mb } => SettingsAction::SetAudioCacheSize(mb).into(),
@@ -795,9 +818,10 @@ mod tests {
                 LovedAction::Love(..)
                 | LovedAction::Unlove(..)
                 | LovedAction::AddLoved(..)
-                | LovedAction::PlayLoved(..) => true,
+                | LovedAction::PlayLoved(..)
+                | LovedAction::UnloveLoved(..) => true,
                 // Not in the app yet.
-                LovedAction::DropLoved(..) | LovedAction::UnloveLoved(..) => false,
+                LovedAction::DropLoved(..) => false,
             },
             Core::ListenBrainz(action) => match action {
                 ListenBrainzAction::ConnectListenBrainz(..)
@@ -963,11 +987,18 @@ mod tests {
                 secret: "x".into(),
             },
             Action::DisconnectLastFm,
+            Action::ConnectListenBrainz { token: "x".into() },
+            Action::DisconnectListenBrainz,
             Action::SetLoved {
-                artist: "x".into(),
-                title: "x".into(),
+                songs: vec![Lovable {
+                    uri: "spotify:track:x".into(),
+                    artist: "x".into(),
+                    title: "x".into(),
+                    album: String::new(),
+                }],
                 loved: true,
             },
+            Action::UnloveLoved { songs: Vec::new() },
             Action::SetAudioCache { on: true },
             Action::SetAudioCacheSize { mb: 1 },
             Action::MeasureStorage,
@@ -1169,16 +1200,16 @@ mod tests {
     }
 
     #[test]
-    fn last_fm_shows_search_in_its_place_while_not_connected() {
-        let (spotless, root) = spotless("lastfm-tab");
+    fn loved_shows_without_listenbrainz_to_say_how_to_connect_it() {
+        let (spotless, root) = spotless("loved-tab");
         spotless.apply(Action::ShowBrowseTab {
-            tab: BrowseTab::LastFm,
+            tab: BrowseTab::Loved,
         });
         let browse = spotless.browse();
         assert!(browse.open);
-        assert_eq!(browse.shown, BrowseTab::Search);
-        assert_eq!(browse.loved, None);
-        assert_eq!(spotless.player().loved, None);
+        assert_eq!(browse.shown, BrowseTab::Loved);
+        assert_eq!(browse.loved.map(|loved| loved.user), Some(None));
+        assert_eq!(spotless.player().heart, None);
         let _ = std::fs::remove_dir_all(root);
     }
 

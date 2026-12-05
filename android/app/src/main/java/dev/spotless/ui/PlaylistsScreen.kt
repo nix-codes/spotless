@@ -87,7 +87,8 @@ import androidx.compose.ui.zIndex
 import dev.spotless.Core
 import dev.spotless.core.Action
 import dev.spotless.core.Header
-import dev.spotless.core.LastFm
+import dev.spotless.core.ListenBrainz
+import dev.spotless.core.Lovable
 import dev.spotless.core.Played
 import dev.spotless.core.Song
 import dev.spotless.core.SortOrder
@@ -300,8 +301,8 @@ private fun SelectBar(
 }
 
 /**
- * While Last.fm is connected, LOVE beside the count of songs selected (the
- * selection bar has no room): UNLOVE while they're all loved there.
+ * While ListenBrainz is connected, LOVE beside the count of songs selected
+ * (the selection bar has no room): UNLOVE while they're all loved there.
  */
 @Composable
 private fun Love(core: Core, queue: SpotifyView?, selected: List<ULong>) {
@@ -312,13 +313,12 @@ private fun Love(core: Core, queue: SpotifyView?, selected: List<ULong>) {
     }
     val all = songs.all { it.second }
     ChromeButton({
-        songs
+        // Those not so already; the core loves each once, however often it's in the tab.
+        val lovable = songs
             .filter { it.second == all }
-            .map { (track, _) -> track.artists.firstOrNull()?.name.orEmpty() to track.title }
-            // Each song once, however often it's in the tab.
-            .distinctBy { (artist, title) -> artist.lowercase() to title.lowercase() }
-            .forEach { (artist, title) -> core.apply(Action.SetLoved(artist, title, !all)) }
-    }, Modifier.height(32.dp), description = if (all) "Unlove on Last.fm" else "Love on Last.fm") {
+            .map { (track, _) -> Lovable(track.uri, track.artists.firstOrNull()?.name.orEmpty(), track.title, track.album.name) }
+        core.apply(Action.SetLoved(lovable, !all))
+    }, Modifier.height(32.dp), description = if (all) "Unlove on ListenBrainz" else "Love on ListenBrainz") {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(12.dp).drawBehind { glyph(if (all) Glyph.Unloved else Glyph.Heart, Classic.chrome) })
             BasicText(if (all) "UNLOVE" else "LOVE", style = label(11.sp, Classic.chrome))
@@ -978,7 +978,7 @@ private fun Summary(core: Core, queue: SpotifyView?, selected: List<ULong>, send
         BasicText(text, style = label(12.sp, if (selecting) Classic.current else Classic.label, 0.06.em))
         if (selecting) {
             // LOVE takes the room of the drag's hint.
-            val love = core.settings.lastfm is LastFm.Connected
+            val love = core.settings.listenbrainz is ListenBrainz.Connected
             Line(
                 when {
                     sending == Send.COPY -> "TAP A TAB TO COPY TO"
@@ -1296,7 +1296,7 @@ private fun RunHeader(header: Header, chosen: Boolean, tap: () -> Unit, hold: ()
 
 /**
  * A song: its number (none in the queue), title, artists, Q mark, a
- * heart if it's loved on Last.fm, and length, and while selecting the handle that moves it (none where songs
+ * heart if it's loved on ListenBrainz, and length, and while selecting the handle that moves it (none where songs
  * can't move). A song played already is [faded].
  */
 @Composable

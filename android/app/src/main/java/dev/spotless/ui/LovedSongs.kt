@@ -38,13 +38,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/**
- * Adding loved songs to a playlist. Off while too many aren't found on
- * Spotify, their names there being spelt otherwise.
- */
-private const val ADDING = false
-
-/** How LAST.FM's songs are sorted. */
+/** How LOVED's songs are sorted. */
 enum class LovedOrder { ARTIST, TITLE, DATE }
 
 /** A title's letters and digits, lowercase and without accents, as the core compares names. */
@@ -52,12 +46,12 @@ private fun nameKey(name: String) =
     Normalizer.normalize(name, Normalizer.Form.NFKD).filter { it.isLetterOrDigit() }.lowercase()
 
 /**
- * Browse's LAST.FM, while Last.fm is connected and search set up: the
- * songs loved there, by artist, title or when. Last.fm knows them only by
- * artist and title, so Spotless finds each on Spotify first, and says
- * which it couldn't. A tap plays a song now, + adds it (with [ADDING]);
- * holding one selects it, holding another then selects the ones between,
- * to add or unlove together.
+ * Browse's LOVED, while search is set up: the songs loved on ListenBrainz,
+ * by artist, title or when, or how to connect it. Spotless finds each on
+ * Spotify first, by the Spotify IDs ListenBrainz gives or else by artist
+ * and title, and says which it couldn't. A tap plays a song now, + adds
+ * it; holding one selects it, holding another then selects the ones
+ * between, to add or unlove together.
  */
 @Composable
 fun LovedSongs(core: Core, loved: LovedSongs, modifier: Modifier) {
@@ -85,9 +79,17 @@ fun LovedSongs(core: Core, loved: LovedSongs, modifier: Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Line("Loved on Last.fm", body(17.sp, Classic.current, FontWeight.Bold), Modifier.weight(1f, fill = false))
-                Line("AS ${loved.user.uppercase()}", label(11.sp, Classic.label), Modifier.weight(1f))
+                Line("Loved on ListenBrainz", body(17.sp, Classic.current, FontWeight.Bold), Modifier.weight(1f, fill = false))
+                Line(loved.user?.let { "AS ${it.uppercase()}" } ?: "", label(11.sp, Classic.label), Modifier.weight(1f))
             }
+        }
+        if (loved.user == null) {
+            BasicText(
+                "Connect ListenBrainz in Settings, Scrobbling, to see the songs you love there.",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                body(color = Classic.dim, weight = FontWeight.Normal),
+            )
+            return@Column
         }
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 8.dp),
@@ -99,7 +101,7 @@ fun LovedSongs(core: Core, loved: LovedSongs, modifier: Modifier) {
                 TextButton(name, { core.lovedOrder = by }, on = order == by)
             }
         }
-        val scroll = remember { core.browseScroll.getOrPut("lastfm") { LazyListState() } }
+        val scroll = remember { core.browseScroll.getOrPut("loved") { LazyListState() } }
         ScrollingList(
             scroll,
             Modifier.fillMaxSize().padding(horizontal = 8.dp).lcd().padding(2.dp),
@@ -157,14 +159,12 @@ private fun SelectBar(core: Core, songs: List<LovedSong>, selected: List<Int>, a
             Modifier.weight(1f).padding(start = 4.dp),
         )
         TextButton("ALL", all, enabled = selected.size < songs.size)
-        if (ADDING) {
-            TextButton("ADD", {
-                core.apply(Action.AddLoved(selected.map { songs[it] }))
-                done()
-            })
-        }
-        GlyphButton(Glyph.Heart, "Unlove on Last.fm", {
-            for (i in selected) core.apply(Action.SetLoved(songs[i].artist, songs[i].title, false))
+        TextButton("ADD", {
+            core.apply(Action.AddLoved(selected.map { songs[it] }))
+            done()
+        })
+        GlyphButton(Glyph.Heart, "Unlove on ListenBrainz", {
+            core.apply(Action.UnloveLoved(selected.map { songs[it] }))
             done()
         }, Modifier.width(48.dp), lit = true)
     }
@@ -175,7 +175,7 @@ private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH).with
 
 private fun day(unix: ULong) = if (unix == 0uL) "" else DAY.format(Instant.ofEpochSecond(unix.toLong()))
 
-/** A song: tap plays it now, + adds it (with [ADDING]); while selecting, a tap picks it. */
+/** A song: tap plays it now, + adds it; while selecting, a tap picks it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SongRow(
@@ -208,7 +208,7 @@ private fun SongRow(
                 body(13.sp, if (chosen) Color(0xFFD6DCFF) else Classic.dim, FontWeight.Normal),
             )
         }
-        if (ADDING && !selecting) {
+        if (!selecting) {
             AddButton("+", label(18.sp), "Add the song") { core.apply(Action.AddLoved(listOf(song))) }
         }
     }

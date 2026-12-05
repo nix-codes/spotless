@@ -71,7 +71,7 @@ import dev.spotless.core.Track
 
 /**
  * Browse: the catalog (search, results and artist pages), YOUR SPOTIFY,
- * the account's own playlists, and LAST.FM, the songs loved there; then the playlist ADD adds to
+ * the account's own playlists, and LOVED, the songs loved on ListenBrainz; then the playlist ADD adds to
  * (the desktop's slim column), and a small player.
  */
 @Composable
@@ -102,7 +102,7 @@ fun BrowseScreen(core: Core) {
         BrowseTabs(core)
         when (browse.shown) {
             BrowseTab.SPOTIFY -> YourSpotify(core, Modifier.weight(1f))
-            BrowseTab.LAST_FM -> browse.loved?.let { LovedSongs(core, it, Modifier.weight(1f)) }
+            BrowseTab.LOVED -> browse.loved?.let { LovedSongs(core, it, Modifier.weight(1f)) }
             BrowseTab.SEARCH -> Catalog(core, Modifier.weight(1f))
         }
         ErrorNote(core, Modifier.padding(top = 4.dp))
@@ -160,7 +160,7 @@ private fun Catalog(core: Core, modifier: Modifier) {
     }
 }
 
-/** SEARCH, YOUR SPOTIFY, and LAST.FM while it's there. */
+/** SEARCH, YOUR SPOTIFY, and LOVED while it's there. */
 @Composable
 private fun BrowseTabs(core: Core) {
     val shown = core.browse.shown
@@ -175,7 +175,7 @@ private fun BrowseTabs(core: Core) {
             core.apply(Action.ReadSpotifyPlaylists)
         }, Modifier.weight(1f), on = shown == BrowseTab.SPOTIFY)
         if (core.browse.loved != null) {
-            TextButton("LAST.FM", { core.apply(Action.ShowBrowseTab(BrowseTab.LAST_FM)) }, Modifier.weight(1f), on = shown == BrowseTab.LAST_FM)
+            TextButton("LOVED", { core.apply(Action.ShowBrowseTab(BrowseTab.LOVED)) }, Modifier.weight(1f), on = shown == BrowseTab.LOVED)
         }
     }
 }

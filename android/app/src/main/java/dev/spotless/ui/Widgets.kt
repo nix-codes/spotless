@@ -172,7 +172,7 @@ fun TextButton(
 }
 
 /** The transport's and the bars' glyphs, drawn in [color] on a 24-unit square. */
-/** Heart is a song loved on Last.fm; Unloved, its outline, one that isn't. */
+/** Heart is a song loved on ListenBrainz; Unloved, its outline, one that isn't. */
 enum class Glyph { Previous, Play, Pause, Stop, Next, Search, Menu, Close, Back, Open, Closed, Check, Trash, Clear, Repeat, Shuffle, Lock, Share, Sync, Heart, Unloved, Code, Find }
 
 @Composable
