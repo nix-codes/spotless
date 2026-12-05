@@ -14,12 +14,12 @@ use egui::{
 use super::widgets::{
     Glyph, KeyTag, glyph_button, glyph_toggle, paint_glyph, paint_heart, small_button,
 };
-use super::{Inputs, LOVING, View, theme};
+use super::{Inputs, View, theme};
 use crate::action::{
     Action, Actions, BrowseAction, LovedAction, PlaybackAction, PlaylistsAction, ViewAction,
 };
 use spotless_core::lastfm::LastFmStatus;
-use spotless_core::listenbrainz::ListenBrainzStatus;
+use spotless_core::listenbrainz::{ListenBrainzStatus, Lovable};
 use spotless_core::model::{EntryId, PlaylistId};
 use spotless_core::playback::{Status, TrackInfo};
 use spotless_core::scrobbling::{Delivery, Light, Progress, Service};
@@ -239,8 +239,8 @@ pub(super) fn heart_song<'a>(view: &View<'a>) -> Option<&'a TrackInfo> {
 }
 
 /// The heart at the right end of the song's display `rect`, full while
-/// the song is loved on ListenBrainz; with [`LOVING`], a click loves it or
-/// unloves it. Dim, saying how, while ListenBrainz isn't connected.
+/// the song is loved on ListenBrainz; a click loves it or unloves it.
+/// Dim, saying how, while ListenBrainz isn't connected.
 pub(super) fn heart(ui: &Ui, rect: Rect, view: &View, color: Color32, actions: &mut Actions) {
     let Some(track) = heart_song(view) else {
         return;
@@ -249,7 +249,7 @@ pub(super) fn heart(ui: &Ui, rect: Rect, view: &View, color: Color32, actions: &
         view.listenbrainz.status,
         ListenBrainzStatus::Connected { .. }
     );
-    let clickable = LOVING && connected;
+    let clickable = connected;
     let spot = Rect::from_center_size(
         pos2(rect.right() - HEART_ROOM / 2.0, rect.center().y),
         vec2(HEART_ROOM - 6.0, HEART_ROOM - 6.0),
@@ -270,19 +270,17 @@ pub(super) fn heart(ui: &Ui, rect: Rect, view: &View, color: Color32, actions: &
     };
     let painter = ui.painter().with_clip_rect(rect);
     paint_heart(&painter, spot.center(), 12.0, shown, loved);
-    let tip = match (connected, loved, LOVING) {
-        (false, ..) => "Connect ListenBrainz in Settings (F10), Scrobbling, to see your loves",
-        (true, true, true) => "Loved on ListenBrainz: click to unlove",
-        (true, true, false) => "Loved on ListenBrainz",
-        (true, false, true) => "Love on ListenBrainz",
-        (true, false, false) => "Not loved on ListenBrainz",
+    let tip = match (connected, loved) {
+        (false, _) => "Connect ListenBrainz in Settings (F10), Scrobbling, to see your loves",
+        (true, true) => "Loved on ListenBrainz: click to unlove",
+        (true, false) => "Love on ListenBrainz",
     };
     let response = response.on_hover_text(tip);
     if clickable && response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-        actions.push(LovedAction::SetLoved {
-            artist: track.main_artist.clone(),
-            title: track.title.clone(),
-            loved: !loved,
+        let song = vec![Lovable::from(track)];
+        actions.push(match loved {
+            true => LovedAction::Unlove(song),
+            false => LovedAction::Love(song),
         });
     }
 }

@@ -1,7 +1,8 @@
 //! The ListenBrainz scrobbler: a task of its own that follows the player,
 //! keeps the token, and sends listens, keeping them on disk until
 //! ListenBrainz takes them. It also reads the songs loved, and the Spotify
-//! songs they are.
+//! songs they are, and keeps them up to date as songs are loved or
+//! unloved from Spotless (`loving.rs`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::api;
+use super::loving::{self, Job, LoveOutcome, Lover};
 use super::{ListenBrainzState, ListenBrainzStatus, Loved, LovedSong};
+use crate::musicbrainz::MusicBrainz;
 use crate::paths::Paths;
 use crate::scrobbling::Delivery;
 use crate::scrobbling::Failure;
@@ -36,6 +39,9 @@ pub enum Report {
     Error(String),
     /// What became of the newest listen, by its timestamp.
     Delivered(u64, Delivery),
+    /// What came of loving or unloving songs, by the job's ID; told after
+    /// the songs loved, as they now are.
+    LoveDone(u64, LoveOutcome),
 }
 
 pub type Notify = Arc<dyn Fn(Report) + Send + Sync>;
@@ -45,6 +51,10 @@ enum Message {
     Heard(Heard),
     Connect(String),
     Disconnect,
+    /// Songs to love or unlove.
+    Love(Job),
+    /// What came of it.
+    LoveDone(u64, LoveOutcome),
 }
 
 /// The handle the backend feeds.
@@ -67,11 +77,23 @@ impl Scrobbler {
     pub fn disconnect(&self) {
         let _ = self.sender.send(Message::Disconnect);
     }
+
+    /// Loves songs, or unloves them, while connected.
+    pub fn love(&self, job: Job) {
+        let _ = self.sender.send(Message::Love(job));
+    }
 }
 
 /// Must be called on the tokio runtime.
-pub fn start(paths: &Paths, notify: Notify) -> Scrobbler {
+pub fn start(paths: &Paths, musicbrainz: MusicBrainz, notify: Notify) -> Scrobbler {
     let (sender, receiver) = unbounded_channel();
+    let back = sender.clone();
+    let lover = loving::start(
+        musicbrainz,
+        Box::new(move |id, outcome| {
+            let _ = back.send(Message::LoveDone(id, outcome));
+        }),
+    );
     let saved = Saved::load(paths);
     let loved = SavedLoved::load(paths, &saved.user);
     let task = Task {
@@ -84,6 +106,7 @@ pub fn start(paths: &Paths, notify: Notify) -> Scrobbler {
         paths: paths.clone(),
         checking: false,
         http: reqwest::Client::new(),
+        lover,
         notify,
     };
     tokio::spawn(task.run(receiver));
@@ -157,6 +180,7 @@ struct Task {
     outbox: Outbox,
     checking: bool,
     http: reqwest::Client,
+    lover: Lover,
     notify: Notify,
 }
 
@@ -199,6 +223,8 @@ impl Task {
             Message::Heard(heard) => self.heard(heard).await,
             Message::Connect(token) => self.connect(token).await,
             Message::Disconnect => self.sign_out(),
+            Message::Love(job) => self.love(job),
+            Message::LoveDone(id, outcome) => self.love_done(id, outcome).await,
         }
     }
 
@@ -247,12 +273,15 @@ impl Task {
             return;
         }
         match heard {
-            Heard::NowPlaying(song) => {
-                // Only a courtesy: not kept, not retried.
+            Heard::NowPlaying(song, uri) => {
+                // Only a courtesy: not kept, not retried. Its answer is
+                // what the song can be loved by if nothing else is found.
                 let (http, token) = (self.http.clone(), self.saved.token.clone());
+                let lover = self.lover.clone();
                 tokio::spawn(async move {
-                    if let Err(failure) = api::now_playing(&http, &token, &song).await {
-                        log::info!("ListenBrainz now playing: {failure}");
+                    match api::now_playing(&http, &token, &song).await {
+                        Ok(msid) => lover.playing(uri, msid),
+                        Err(failure) => log::info!("ListenBrainz now playing: {failure}"),
                     }
                 });
             }
@@ -302,6 +331,36 @@ impl Task {
                 }
             }
         }
+    }
+
+    /// Hands songs to love or unlove to the lover, with the token; while
+    /// not connected, says so at once.
+    fn love(&self, job: Job) {
+        if self.saved.connected() {
+            self.lover.job(self.saved.token.clone(), job);
+            return;
+        }
+        let outcome = LoveOutcome {
+            failed: Some("ListenBrainz isn't connected.".into()),
+            ..LoveOutcome::default()
+        };
+        (self.notify)(Report::LoveDone(job.id, outcome));
+    }
+
+    /// Keeps the songs loved or unloved as the loves now are, then tells
+    /// what came of it.
+    async fn love_done(&mut self, id: u64, outcome: LoveOutcome) {
+        if !outcome.done.is_empty() && self.saved.connected() {
+            if outcome.loved {
+                let songs = self.with_spotify_ids(outcome.done.clone()).await;
+                self.loved.add(songs);
+            } else {
+                self.loved.remove(&outcome.done);
+            }
+            self.save_loved();
+        }
+        self.report_loved();
+        (self.notify)(Report::LoveDone(id, outcome));
     }
 
     /// Stops scrobbling, keeping the token and the queue. The hearts go
@@ -398,7 +457,11 @@ impl Task {
         }
         for song in &mut songs {
             if let Some(ids) = song.mbid.as_ref().and_then(|mbid| self.spotify.get(mbid)) {
-                song.spotify_ids.clone_from(ids);
+                for id in ids {
+                    if !song.spotify_ids.contains(id) {
+                        song.spotify_ids.push(id.clone());
+                    }
+                }
             }
         }
         songs

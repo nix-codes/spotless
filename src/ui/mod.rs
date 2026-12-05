@@ -190,10 +190,6 @@ impl Fit {
     }
 }
 
-/// Loving and unloving songs from Spotless: off until it sends loves to
-/// ListenBrainz. Till then the hearts only show the loves.
-const LOVING: bool = false;
-
 const TITLE_HEIGHT: f32 = 20.0;
 const TITLE: &str = "S P O T L E S S";
 const EQUALISER: &str = "E Q U A L I Z E R";

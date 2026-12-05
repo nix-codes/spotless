@@ -2,17 +2,18 @@
 //! rules, with no network or clock. The task (`task.rs`) carries them out.
 //!
 //! The songs wanted come in order, the song playing first and then the
-//! playlist on screen; each new list replaces the last. A song is asked
+//! playlist on screen; each new list replaces the last. A song being
+//! loved goes before them all. A song is asked
 //! about by its ISRC, read from Spotify first; songs with the same ISRC
 //! are asked about once. MusicBrainz takes one request a second; when it
 //! is busy, the next waits as long as it says, and otherwise, or when it
 //! can't be reached, longer each time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::api::{Later, Recording};
-use super::cache::Entry;
+use super::cache::{By, Entry};
 use crate::model::SongUri;
 
 /// Between two requests: MusicBrainz allows one a second, and a little
@@ -34,6 +35,9 @@ pub enum Next {
 pub struct Lookups {
     /// The songs left to look up, in order.
     pending: Vec<SongUri>,
+    /// Those of them wanted at once, being loved: first, and kept when
+    /// another list comes.
+    urgent: HashSet<SongUri>,
     /// Songs' ISRCs as Spotify gave them: None for a song without.
     isrcs: HashMap<SongUri, Option<String>>,
     /// No request before this.
@@ -43,13 +47,35 @@ pub struct Lookups {
 }
 
 impl Lookups {
-    /// Looks these songs up next, in order, instead of those before.
+    /// Looks these songs up next, in order, instead of those before;
+    /// those wanted at once stay first.
     pub fn want(&mut self, songs: impl IntoIterator<Item = SongUri>) {
-        let mut seen = std::collections::HashSet::new();
-        self.pending = songs
-            .into_iter()
+        let mut seen = HashSet::new();
+        let urgent = self.pending.iter().filter(|song| self.urgent.contains(*song));
+        self.pending = urgent
+            .cloned()
+            .chain(songs)
             .filter(|song| seen.insert(song.clone()))
             .collect();
+    }
+
+    /// Looks this song up before any other but those wanted at once
+    /// already. Its ISRC is read again: it may have one now.
+    pub fn hurry(&mut self, song: SongUri) {
+        self.isrcs.remove(&song);
+        self.pending.retain(|pending| *pending != song);
+        let at = self
+            .pending
+            .iter()
+            .take_while(|pending| self.urgent.contains(*pending))
+            .count();
+        self.pending.insert(at, song.clone());
+        self.urgent.insert(song);
+    }
+
+    /// Whether the song is still to be looked up.
+    pub fn is_pending(&self, song: &SongUri) -> bool {
+        self.pending.contains(song)
     }
 
     /// The songs left whose ISRC isn't read yet, to read from Spotify.
@@ -77,6 +103,7 @@ impl Lookups {
             .map(|(song, _)| song.clone())
             .collect();
         self.pending.retain(|song| !without.contains(song));
+        self.tidy();
         self.isrcs.extend(read);
         without
     }
@@ -122,6 +149,7 @@ impl Lookups {
             Ok([recording]) => Entry::Found {
                 recording: recording.id,
                 artists: recording.artists,
+                by: By::Isrc,
             },
             Err(recordings) if recordings.is_empty() => Entry::NotFound { date: now },
             Err(_) => Entry::Unclear { date: now },
@@ -131,12 +159,19 @@ impl Lookups {
                 .into_iter()
                 .partition(|song| self.isrcs.get(song).is_some_and(|i| i.as_deref() == Some(isrc)));
         self.pending = left;
+        self.tidy();
         done.into_iter().map(|song| (song, entry.clone())).collect()
     }
 
     /// Songs left to look up.
     pub fn left(&self) -> usize {
         self.pending.len()
+    }
+
+    /// Forgets the songs wanted at once that are no longer left.
+    fn tidy(&mut self) {
+        let pending = &self.pending;
+        self.urgent.retain(|song| pending.contains(song));
     }
 }
 
@@ -194,6 +229,7 @@ mod tests {
                 Entry::Found {
                     recording: "rb".into(),
                     artists: vec!["rb-artist".into()],
+                    by: By::Isrc,
                 }
             )]
         );
@@ -264,6 +300,35 @@ mod tests {
         lookups.want([a.clone()]);
         assert!(lookups.without_isrc().is_empty());
         assert_eq!(lookups.next(now), Next::Ask("A".into(), now));
+    }
+
+    #[test]
+    fn a_song_being_loved_goes_first_and_stays_first() {
+        let now = Instant::now();
+        let mut lookups = Lookups::default();
+        let [a, b, c, d] = songs(["a", "b", "c", "d"]);
+        lookups.want([a.clone(), b.clone()]);
+        lookups.hurry(c.clone());
+        lookups.hurry(b.clone());
+        assert_eq!(lookups.without_isrc(), [c.clone(), b.clone(), a.clone()]);
+        // Another song plays: the two being loved stay first.
+        lookups.want([d.clone(), a.clone()]);
+        assert_eq!(
+            lookups.without_isrc(),
+            [c.clone(), b.clone(), d.clone(), a.clone()]
+        );
+        lookups.isrcs_read(
+            &[c.clone(), b.clone(), d.clone(), a.clone()],
+            isrcs(&[(&c, Some("C")), (&b, None), (&d, Some("D")), (&a, Some("A"))]),
+        );
+        assert!(!lookups.is_pending(&b));
+        assert_eq!(lookups.next(now), Next::Ask("C".into(), now));
+        lookups.answered("C", Ok(vec![]), now, 0);
+        assert!(!lookups.is_pending(&c));
+        // Done, they no longer stay when another list comes.
+        lookups.want([a.clone()]);
+        assert_eq!(lookups.left(), 1);
+        assert!(lookups.urgent.is_empty());
     }
 
     #[test]

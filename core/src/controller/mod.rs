@@ -50,7 +50,7 @@ use crate::playback::link::AudioLink;
 use crate::playback::transport::Transport;
 use crate::spotify::session::AudioCache;
 use crate::store::{self, Settings};
-use loved::FoundFor;
+use loved::{Change, FoundFor};
 
 pub struct Controller {
     paths: Paths,
@@ -74,6 +74,14 @@ pub struct Controller {
     /// The songs last asked to be looked up on MusicBrainz, as a hash of
     /// their URIs in order.
     recordings_asked: u64,
+    /// The songs loved as ListenBrainz last told, with the songs'
+    /// recordings learnt: `state.loved` is these with `loving` made.
+    loved_told: Loved,
+    /// Songs being loved or unloved, by the job's ID, and how many songs
+    /// were chosen: shown so already.
+    loving: Vec<(u64, Change, usize)>,
+    /// The ID the last were asked for with.
+    last_love: u64,
     /// The ID the last Spotify Code or link to open was asked for with:
     /// only its answer opens, whichever comes back last.
     last_open: u64,
@@ -252,6 +260,9 @@ impl Controller {
             desynced: HashSet::new(),
             last_find: 0,
             recordings_asked: 0,
+            loved_told: Loved::default(),
+            loving: Vec::new(),
+            last_love: 0,
             last_open: 0,
             resuming: false,
             spotify_seeked: None,
@@ -325,6 +336,7 @@ impl Controller {
                 } => self.delivered(service, timestamp, delivery),
                 Event::Loved(loved) => self.loved_read(loved),
                 Event::Recordings(recordings) => self.recordings_found(recordings),
+                Event::LoveDone { id, outcome } => self.love_done(id, outcome),
                 Event::Storage(storage) => self.state.storage = Some(storage),
                 Event::Outputs(outputs) => self.state.outputs = Loadable::Ready(outputs),
                 Event::SearchResults { query, results } => self.search_results(query, results),

@@ -301,7 +301,8 @@ pub enum Action {
     },
     DisconnectLastFm,
     /// Loves a song on ListenBrainz, by its first artist and title, or
-    /// doesn't any more (not there yet: it only says so).
+    /// doesn't any more. Known by its names alone, it's found by
+    /// ListenBrainz's lookup, not by its ISRC.
     SetLoved {
         artist: String,
         title: String,
@@ -590,12 +591,19 @@ impl From<Action> for spotless_core::action::Action {
                 artist,
                 title,
                 loved,
-            } => LovedAction::SetLoved {
-                artist,
-                title,
-                loved,
+            } => {
+                let song = vec![spotless_core::listenbrainz::Lovable {
+                    uri: String::new().into(),
+                    artist,
+                    title,
+                    album: String::new(),
+                }];
+                match loved {
+                    true => LovedAction::Love(song),
+                    false => LovedAction::Unlove(song),
+                }
+                .into()
             }
-            .into(),
             Action::SetAudioCache { on } => SettingsAction::SetAudioCache(on).into(),
             Action::SetAudioCacheSize { mb } => SettingsAction::SetAudioCacheSize(mb).into(),
             Action::MeasureStorage => SettingsAction::MeasureStorage.into(),
@@ -767,11 +775,12 @@ mod tests {
                 LastFmAction::ConnectLastFm(..) | LastFmAction::DisconnectLastFm => true,
             },
             Core::Loved(action) => match action {
-                LovedAction::SetLoved { .. }
+                LovedAction::Love(..)
+                | LovedAction::Unlove(..)
                 | LovedAction::AddLoved(..)
                 | LovedAction::PlayLoved(..) => true,
                 // Not in the app yet.
-                LovedAction::DropLoved(..) => false,
+                LovedAction::DropLoved(..) | LovedAction::UnloveLoved(..) => false,
             },
             // Not in the app yet.
             Core::ListenBrainz(action) => match action {

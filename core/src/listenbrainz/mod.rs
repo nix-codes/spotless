@@ -7,17 +7,21 @@
 //! `listenbrainz.json`. Listens ListenBrainz hasn't taken yet wait in
 //! `listenbrainz-queue.json`, by the same rules as Last.fm's. The songs
 //! loved are kept in `listenbrainz-loved.json`, read again in full now and
-//! then and their newest more often.
+//! then and their newest more often. Songs are loved and unloved from
+//! Spotless by their MusicBrainz recordings (`loving.rs`).
 
 internal! {
     mod api;
     mod found;
     mod loved;
 }
+mod loving;
 mod scrobbler;
 
 pub use api::is_token;
-pub use loved::{Loved, LovedSong, name_key, title_key};
+pub use loved::{Lovable, LoveId, Loved, LovedSong, name_key, title_key};
+pub use loving::LoveOutcome;
+pub(crate) use loving::{Job, Work};
 pub(crate) use scrobbler::{Report, Scrobbler, start};
 
 /// Where ListenBrainz stands, as Settings shows it.

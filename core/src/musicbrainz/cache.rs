@@ -22,12 +22,33 @@ pub enum Entry {
     Found {
         recording: String,
         artists: Vec<String>,
+        /// How it was found.
+        #[serde(default, skip_serializing_if = "By::is_isrc")]
+        by: By,
     },
     /// Spotify gives it no ISRC, or MusicBrainz doesn't know its ISRC; on
     /// this date, in Unix seconds.
     NotFound { date: u64 },
     /// Its ISRC is more than one recording, so which isn't known.
     Unclear { date: u64 },
+}
+
+/// How a song's recording was found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum By {
+    /// By its ISRC on MusicBrainz: exactly.
+    #[default]
+    Isrc,
+    /// By its names, with ListenBrainz's lookup, when it was loved: a
+    /// good guess, perhaps another version.
+    Lookup,
+}
+
+impl By {
+    fn is_isrc(&self) -> bool {
+        *self == Self::Isrc
+    }
 }
 
 impl Entry {
@@ -73,6 +94,14 @@ impl Cache {
         self.changed = true;
     }
 
+    /// The song's recording, if found.
+    pub fn recording(&self, song: &SongUri) -> Option<&String> {
+        match self.entries.get(song)? {
+            Entry::Found { recording, .. } => Some(recording),
+            Entry::NotFound { .. } | Entry::Unclear { .. } => None,
+        }
+    }
+
     /// Every song's recording found.
     pub fn recordings(&self) -> Vec<(SongUri, String)> {
         self.entries
@@ -108,6 +137,7 @@ mod tests {
         let found = Entry::Found {
             recording: "r".into(),
             artists: Vec::new(),
+            by: By::Isrc,
         };
         assert!(!found.due(u64::MAX));
         for miss in [Entry::NotFound { date: 1000 }, Entry::Unclear { date: 1000 }] {
@@ -128,20 +158,39 @@ mod tests {
             Entry::Found {
                 recording: "ra".into(),
                 artists: vec!["x".into(), "y".into()],
+                by: By::Isrc,
             },
         );
         cache.insert(b.clone(), Entry::Unclear { date: 5 });
+        let d = SongUri::spotify("d");
+        cache.insert(
+            d.clone(),
+            Entry::Found {
+                recording: "rd".into(),
+                artists: Vec::new(),
+                by: By::Lookup,
+            },
+        );
         assert!(cache.changed());
         cache.save();
         assert!(!cache.changed());
         let read = Cache::load(&paths);
         assert_eq!(read.entries, cache.entries);
-        assert_eq!(read.recordings(), [(a.clone(), "ra".to_string())]);
+        let mut recordings = read.recordings();
+        recordings.sort_by(|x, y| x.0.as_str().cmp(y.0.as_str()));
+        assert_eq!(
+            recordings,
+            [(a.clone(), "ra".to_string()), (d.clone(), "rd".to_string())]
+        );
+        assert_eq!(read.recording(&d).map(String::as_str), Some("rd"));
+        assert_eq!(read.recording(&b), None);
         assert!(!read.due(&a, 10));
         assert!(!read.due(&b, 10));
         assert!(read.due(&c, 10));
         let json = std::fs::read_to_string(paths.musicbrainz()).unwrap();
         assert!(json.contains(r#""result":"unclear""#), "{json}");
+        assert!(json.contains(r#""by":"lookup""#), "{json}");
+        assert_eq!(json.matches(r#""by""#).count(), 1, "{json}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

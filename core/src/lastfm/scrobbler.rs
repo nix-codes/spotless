@@ -211,7 +211,7 @@ impl Task {
             return;
         }
         match heard {
-            Heard::NowPlaying(song) => {
+            Heard::NowPlaying(song, _) => {
                 // Only a courtesy: not kept, not retried.
                 let (http, keys, session) = (
                     self.http.clone(),

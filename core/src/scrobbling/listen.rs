@@ -39,7 +39,8 @@ pub struct Scrobble {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
-    NowPlaying(Song),
+    /// A song started playing, and where it is.
+    NowPlaying(Song, SongUri),
     Scrobble(Scrobble),
 }
 
@@ -121,7 +122,7 @@ impl Listens {
         if snapshot.status == Status::Playing {
             if listen.started.is_none() {
                 listen.started = Some(unix_s);
-                heard.push(Heard::NowPlaying(listen.song.clone()));
+                heard.push(Heard::NowPlaying(listen.song.clone(), listen.uri.clone()));
             }
             listen.playing_since.get_or_insert(now);
         } else {
@@ -266,7 +267,7 @@ mod tests {
         let mut listens = Listens::default();
         let start = Instant::now();
         let heard = play(&mut listens, start, "spotify:track:a", 100, 49);
-        assert!(matches!(&heard[0], Heard::NowPlaying(song) if song.artist == "Boards of Canada"));
+        assert!(matches!(&heard[0], Heard::NowPlaying(song, _) if song.artist == "Boards of Canada"));
         assert_eq!(scrobbles(&heard), 0);
         let heard = listens.tick(start + Duration::from_secs(50));
         assert_eq!(
@@ -391,7 +392,7 @@ mod tests {
             100,
             10,
         );
-        assert!(matches!(&heard[0], Heard::NowPlaying(_)));
+        assert!(matches!(&heard[0], Heard::NowPlaying(..)));
         assert_eq!(scrobbles(&heard), 0);
     }
 }

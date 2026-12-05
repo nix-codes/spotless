@@ -14,7 +14,7 @@ use super::{Act, Area, CatalogDrag, Nav, TRACK_HEIGHT, body, mono, note, row, sp
 use crate::action::{Actions, LovedAction};
 use crate::ui::scrollbar;
 use crate::ui::widgets::small_button;
-use crate::ui::{LOVING, View, theme};
+use crate::ui::{View, theme};
 use spotless_core::listenbrainz::{ListenBrainzStatus, LovedSong, name_key};
 
 /// Adding loved songs to a playlist. Off while too many weren't found on
@@ -275,14 +275,8 @@ fn loved_song(
         if item(ui, "Play now").clicked() {
             actions.push(LovedAction::PlayLoved(song.clone()));
         }
-        if LOVING && item(ui, "Unlove on ListenBrainz").clicked() {
-            for song in these(nav) {
-                actions.push(LovedAction::SetLoved {
-                    artist: song.artist,
-                    title: song.title,
-                    loved: false,
-                });
-            }
+        if item(ui, "Unlove on ListenBrainz").clicked() {
+            actions.push(LovedAction::UnloveLoved(these(nav)));
             nav.marked.clear();
             nav.anchor = None;
         }

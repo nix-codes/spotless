@@ -8,9 +8,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use librespot_core::session::Session;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 
 use super::api;
-use super::cache::{Cache, Entry};
+use super::cache::{By, Cache, Entry};
 use super::lookups::{Lookups, Next};
 use crate::model::SongUri;
 use crate::paths::Paths;
@@ -29,6 +30,12 @@ pub type Notify = Arc<dyn Fn(Vec<(SongUri, String)>) + Send + Sync>;
 enum Message {
     Want(Vec<SongUri>),
     Session(Option<Session>),
+    Resolve(SongUri, oneshot::Sender<Option<String>>),
+    Learnt {
+        song: SongUri,
+        recording: String,
+        artists: Vec<String>,
+    },
 }
 
 /// The handle the backend feeds.
@@ -49,6 +56,25 @@ impl MusicBrainz {
     pub fn session(&self, session: Option<Session>) {
         let _ = self.sender.send(Message::Session(session));
     }
+
+    /// The song's recording, for loving it: as known, or looked up at
+    /// once if it's due; None if it isn't found, is unclear, or can't be
+    /// looked up now. Only Spotify songs are looked up.
+    pub async fn resolve(&self, song: SongUri) -> Option<String> {
+        let (answer, answered) = oneshot::channel();
+        self.sender.send(Message::Resolve(song, answer)).ok()?;
+        answered.await.ok().flatten()
+    }
+
+    /// The song's recording, as ListenBrainz's lookup found it by the
+    /// song's names, to keep.
+    pub fn learnt(&self, song: SongUri, recording: String, artists: Vec<String>) {
+        let _ = self.sender.send(Message::Learnt {
+            song,
+            recording,
+            artists,
+        });
+    }
 }
 
 /// Must be called on the tokio runtime.
@@ -62,6 +88,7 @@ pub fn start(paths: &Paths, notify: Notify) -> MusicBrainz {
         saved: Instant::now(),
         refused: 0,
         tally: Tally::default(),
+        waiting: Vec::new(),
         notify,
     };
     tokio::spawn(task.run(receiver));
@@ -79,6 +106,8 @@ struct Task {
     refused: u32,
     /// What the lookups gave since the songs left were last none.
     tally: Tally,
+    /// Songs being loved, waiting for their lookup, and who to tell.
+    waiting: Vec<(SongUri, oneshot::Sender<Option<String>>)>,
     notify: Notify,
 }
 
@@ -106,6 +135,10 @@ impl Task {
                     Some(Message::Session(session)) => {
                         self.session = session;
                         self.read_isrcs().await;
+                    }
+                    Some(Message::Resolve(song, answer)) => self.resolve(song, answer).await,
+                    Some(Message::Learnt { song, recording, artists }) => {
+                        self.learnt(song, recording, artists);
                     }
                     None => break,
                 },
@@ -136,6 +169,43 @@ impl Task {
         self.read_isrcs().await;
     }
 
+    /// Answers with the song's recording if known or not due; otherwise
+    /// looks it up first and answers once it's done.
+    async fn resolve(&mut self, song: SongUri, answer: oneshot::Sender<Option<String>>) {
+        let due = song.is_spotify() && self.cache.due(&song, unix_now());
+        if !due || self.session.is_none() {
+            let _ = answer.send(self.cache.recording(&song).cloned());
+            return;
+        }
+        self.lookups.hurry(song.clone());
+        self.waiting.push((song, answer));
+        self.read_isrcs().await;
+    }
+
+    fn learnt(&mut self, song: SongUri, recording: String, artists: Vec<String>) {
+        log::debug!("MusicBrainz: {song}: recording {recording}, by its names");
+        let entry = Entry::Found {
+            recording: recording.clone(),
+            artists,
+            by: By::Lookup,
+        };
+        self.cache.insert(song.clone(), entry);
+        self.cache.save();
+        self.saved = Instant::now();
+        (self.notify)(vec![(song, recording)]);
+    }
+
+    /// Answers the songs being loved whose lookup is done.
+    fn answer_waiting(&mut self) {
+        let (done, waiting) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|(song, _)| !self.lookups.is_pending(song));
+        self.waiting = waiting;
+        for (song, answer) in done {
+            let _ = answer.send(self.cache.recording(&song).cloned());
+        }
+    }
+
     /// Reads the ISRCs of the songs wanted that haven't theirs yet, if
     /// signed in; songs without one are not found.
     async fn read_isrcs(&mut self) {
@@ -161,6 +231,7 @@ impl Task {
             self.tally.not_found += 1;
             self.cache.insert(song, Entry::NotFound { date: today });
         }
+        self.answer_waiting();
         self.tell_when_done();
         self.save_now_and_then();
     }
@@ -216,6 +287,7 @@ impl Task {
         if !recordings.is_empty() {
             (self.notify)(recordings);
         }
+        self.answer_waiting();
         self.tell_when_done();
         self.save_now_and_then();
     }

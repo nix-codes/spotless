@@ -4,7 +4,7 @@
 //! skins, covers).
 
 use crate::backend::Store;
-use crate::listenbrainz::LovedSong;
+use crate::listenbrainz::{Lovable, LovedSong};
 use crate::model::catalog::{ReleaseTab, SpotifyTarget};
 use crate::model::{ArtistRef, EntryId, Order, PlaylistId, TrackRef};
 
@@ -59,13 +59,14 @@ pub enum LastFmAction {
 /// The songs loved on ListenBrainz: the hearts and Browse's LOVED tab.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LovedAction {
-    /// Loves a song, by its first artist and title, or doesn't any more.
-    /// Not there yet: it only says so.
-    SetLoved {
-        artist: String,
-        title: String,
-        loved: bool,
-    },
+    /// Loves these songs on ListenBrainz, those not loved yet, each once.
+    /// Their hearts light at once, and go out again if it fails.
+    Love(Vec<Lovable>),
+    /// Unloves these songs on ListenBrainz: every love their hearts light
+    /// by.
+    Unlove(Vec<Lovable>),
+    /// Unloves these songs loved, as the LOVED tab lists them.
+    UnloveLoved(Vec<LovedSong>),
     /// Finds loved songs on Spotify and appends them to the target
     /// playlist.
     AddLoved(Vec<LovedSong>),

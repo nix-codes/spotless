@@ -1,5 +1,6 @@
-//! ListenBrainz's API: checking the user's token, sending what plays, and
-//! reading the songs loved.
+//! ListenBrainz's API: checking the user's token, sending what plays,
+//! reading the songs loved, finding a song's recording by its names, and
+//! loving it.
 //!
 //! Every call carries the user token from their ListenBrainz settings
 //! page; there is no app key or secret.
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::loved::LovedSong;
+use super::loved::{LoveId, LovedSong};
 use crate::scrobbling::Failure;
 use crate::scrobbling::listen::{Scrobble, Song};
 
@@ -46,13 +47,93 @@ pub async fn validate(http: &reqwest::Client, token: &str) -> Result<String, Fai
     }
 }
 
-/// Tells ListenBrainz what is playing now.
-pub async fn now_playing(http: &reqwest::Client, token: &str, song: &Song) -> Result<(), Failure> {
+/// Tells ListenBrainz what is playing now; it answers with its own ID
+/// for the song (its MSID), which it can be loved by.
+pub async fn now_playing(
+    http: &reqwest::Client,
+    token: &str,
+    song: &Song,
+) -> Result<Option<String>, Failure> {
     let payload = json!({
         "listen_type": "playing_now",
         "payload": [{ "track_metadata": metadata(song) }],
     });
-    submit(http, token, &payload).await
+    let body = answer(
+        http.post(format!("{API_URL}/submit-listens"))
+            .query(&[("return_msid", "true")])
+            .header("Authorization", format!("Token {token}"))
+            .json(&payload),
+    )
+    .await?;
+    Ok(body["recording_msid"].as_str().map(String::from))
+}
+
+/// Loves a recording, or takes a love back (`loved` false).
+pub async fn feedback(
+    http: &reqwest::Client,
+    token: &str,
+    love: &LoveId,
+    loved: bool,
+) -> Result<(), Failure> {
+    answer(
+        http.post(format!("{API_URL}/feedback/recording-feedback"))
+            .header("Authorization", format!("Token {token}"))
+            .json(&feedback_payload(love, loved)),
+    )
+    .await
+    .map(drop)
+}
+
+fn feedback_payload(love: &LoveId, loved: bool) -> Value {
+    let mut payload = json!({ "score": i32::from(loved) });
+    if let Some(mbid) = &love.mbid {
+        payload["recording_mbid"] = mbid.clone().into();
+    }
+    if let Some(msid) = &love.msid {
+        payload["recording_msid"] = msid.clone().into();
+    }
+    payload
+}
+
+/// A recording ListenBrainz's lookup found, with its artists, by MBID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub recording: String,
+    pub artists: Vec<String>,
+}
+
+/// The recording ListenBrainz takes a song by these names to be, if any.
+pub async fn lookup(
+    http: &reqwest::Client,
+    token: &str,
+    artist: &str,
+    title: &str,
+    album: &str,
+) -> Result<Option<Found>, Failure> {
+    let mut query = vec![("artist_name", artist), ("recording_name", title)];
+    if !album.is_empty() {
+        query.push(("release_name", album));
+    }
+    let body = answer(
+        http.get(format!("{API_URL}/metadata/lookup/"))
+            .header("Authorization", format!("Token {token}"))
+            .query(&query),
+    )
+    .await?;
+    Ok(found(&body))
+}
+
+/// The recording in a lookup's answer: `{}` when there is none.
+fn found(body: &Value) -> Option<Found> {
+    let recording = body["recording_mbid"].as_str()?.to_owned();
+    let artists = body["artist_mbids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(String::from)
+        .collect();
+    Some(Found { recording, artists })
 }
 
 /// Sends up to [`BATCH`] listens.
@@ -152,12 +233,15 @@ fn loved_songs(body: &Value) -> (Vec<LovedSong>, usize) {
             // credit ("A feat. B") if MusicBrainz doesn't say.
             let artist = named(&metadata["mbid_mapping"]["artists"][0]["artist_credit_name"])
                 .or_else(|| named(&metadata["artist_name"]))?;
+            let mbid = named(&love["recording_mbid"]);
+            let msid = named(&love["recording_msid"]);
             Some(LovedSong {
                 artist,
                 title: named(&metadata["track_name"])?,
                 date: love["created"].as_u64().unwrap_or(0),
-                mbid: named(&love["recording_mbid"]),
+                mbid: mbid.clone(),
                 spotify_ids: Vec::new(),
+                loves: vec![LoveId { mbid, msid }],
             })
         })
         .collect();
@@ -322,7 +406,7 @@ mod tests {
             "feedback": [
                 {"created": 10, "recording_mbid": null, "track_metadata": {
                     "artist_name": "Romanes", "track_name": "Fantasmas"}},
-                {"created": 20, "recording_mbid": "m1", "track_metadata": {
+                {"created": 20, "recording_mbid": "m1", "recording_msid": "s1", "track_metadata": {
                     "artist_name": "ShockOne feat. Reija Lee", "track_name": "Home",
                     "mbid_mapping": {"artists": [
                         {"artist_credit_name": "ShockOne", "join_phrase": " feat. "},
@@ -344,6 +428,13 @@ mod tests {
                 ("ShockOne", "Home", 20, Some("m1")),
             ]
         );
+        assert_eq!(
+            songs[1].loves,
+            [LoveId {
+                mbid: Some("m1".into()),
+                msid: Some("s1".into()),
+            }]
+        );
         assert_eq!(loved_songs(&json!({})), (Vec::new(), 0));
     }
 
@@ -361,6 +452,45 @@ mod tests {
                 ("b".into(), Vec::new()),
             ]
         );
+    }
+
+    #[test]
+    fn a_love_goes_by_what_is_known_of_it() {
+        let both = LoveId {
+            mbid: Some("m".into()),
+            msid: Some("s".into()),
+        };
+        assert_eq!(
+            feedback_payload(&both, true),
+            json!({"score": 1, "recording_mbid": "m", "recording_msid": "s"})
+        );
+        let msid = LoveId {
+            mbid: None,
+            msid: Some("s".into()),
+        };
+        assert_eq!(
+            feedback_payload(&msid, false),
+            json!({"score": 0, "recording_msid": "s"})
+        );
+    }
+
+    #[test]
+    fn a_lookup_finds_a_recording_or_nothing() {
+        // As ListenBrainz answered for "Heroes - 2017 Remaster".
+        let body = json!({
+            "artist_credit_name": "David Bowie",
+            "artist_mbids": ["5441c29d-3602-4898-b1a1-b77fa23b8e50"],
+            "recording_mbid": "722190f8-f718-482f-a8bc-a8d479426a30",
+            "recording_name": "\u{201c}Heroes\u{201d}",
+        });
+        assert_eq!(
+            found(&body),
+            Some(Found {
+                recording: "722190f8-f718-482f-a8bc-a8d479426a30".into(),
+                artists: vec!["5441c29d-3602-4898-b1a1-b77fa23b8e50".into()],
+            })
+        );
+        assert_eq!(found(&json!({})), None);
     }
 
     #[test]

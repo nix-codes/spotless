@@ -179,8 +179,15 @@ impl Worker {
             }),
         ));
         let emit = Arc::clone(&self.emit);
+        self.musicbrainz = Some(musicbrainz::start(
+            &self.paths,
+            Arc::new(move |recordings| emit(Event::Recordings(recordings))),
+        ));
+        let emit = Arc::clone(&self.emit);
+        let musicbrainz = self.musicbrainz.clone().expect("started above");
         self.listenbrainz = Some(listenbrainz::start(
             &self.paths,
+            musicbrainz,
             Arc::new(move |report| {
                 emit(match report {
                     listenbrainz::Report::State(state) => Event::ListenBrainz(state),
@@ -191,13 +198,9 @@ impl Worker {
                         timestamp,
                         delivery,
                     },
+                    listenbrainz::Report::LoveDone(id, outcome) => Event::LoveDone { id, outcome },
                 })
             }),
-        ));
-        let emit = Arc::clone(&self.emit);
-        self.musicbrainz = Some(musicbrainz::start(
-            &self.paths,
-            Arc::new(move |recordings| emit(Event::Recordings(recordings))),
         ));
         if let (Some(lastfm), Some(listenbrainz)) = (&self.scrobbler, &self.listenbrainz) {
             self.listener = Some(listener::start(
@@ -504,6 +507,11 @@ impl Worker {
             Command::LookUpRecordings(songs) => {
                 if let Some(musicbrainz) = &self.musicbrainz {
                     musicbrainz.want(songs);
+                }
+            }
+            Command::Love(job) => {
+                if let Some(listenbrainz) = &self.listenbrainz {
+                    listenbrainz.love(job);
                 }
             }
             Command::ListenBrainzDisconnect => {

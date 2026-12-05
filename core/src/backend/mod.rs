@@ -19,7 +19,7 @@ use crate::browse::{Removal, Unlisted};
 use crate::browser::Browser;
 use crate::images::CoverImage;
 use crate::lastfm::{LastFmState, api::Keys};
-use crate::listenbrainz::{ListenBrainzState, Loved, LovedSong};
+use crate::listenbrainz::{Job, ListenBrainzState, LoveOutcome, Loved, LovedSong};
 use crate::scrobbling::listen::Listening;
 use crate::scrobbling::{Delivery, Service};
 use crate::model::catalog::{
@@ -78,6 +78,9 @@ pub(crate) enum Command {
     /// of those asked for before; answered with `Event::Recordings` as
     /// they're found.
     LookUpRecordings(Vec<SongUri>),
+    /// Loves songs on ListenBrainz, or unloves them; answered with
+    /// `Event::LoveDone` and the job's ID.
+    Love(Job),
     /// The songs of an album, a Spotify playlist or Liked Songs, by URI.
     Album(String),
     /// What the Spotify Code in this picture points to; answered with
@@ -352,6 +355,11 @@ pub(crate) enum Event {
     /// Songs' MusicBrainz recordings, by the songs' URIs: all those known
     /// at the start, then each as it's found.
     Recordings(Vec<(SongUri, String)>),
+    /// What came of loving or unloving songs, by the job's ID.
+    LoveDone {
+        id: u64,
+        outcome: LoveOutcome,
+    },
     /// The outputs to choose from; None when they can't be listed.
     Outputs(Option<Vec<Output>>),
     /// A synced playlist synced, or not.

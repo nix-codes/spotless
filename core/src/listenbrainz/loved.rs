@@ -34,12 +34,82 @@ pub struct LovedSong {
     /// The Spotify songs that recording is, as ListenBrainz knows them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spotify_ids: Vec<String>,
+    /// The loves on ListenBrainz this song stands for, to unlove it by:
+    /// more than one when the same song was loved as several recordings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loves: Vec<LoveId>,
 }
 
 impl LovedSong {
     /// Who and what it is, by which songs are told apart.
     pub fn key(&self) -> String {
         key(&self.artist, &self.title)
+    }
+
+    /// The loves to take back to unlove it: those known, or else the one
+    /// by its recording.
+    pub fn love_ids(&self) -> Vec<LoveId> {
+        if !self.loves.is_empty() {
+            return self.loves.clone();
+        }
+        self.mbid
+            .iter()
+            .map(|mbid| LoveId {
+                mbid: Some(mbid.clone()),
+                msid: None,
+            })
+            .collect()
+    }
+
+    /// Every recording it was loved as.
+    fn mbids(&self) -> impl Iterator<Item = &String> {
+        self.mbid
+            .iter()
+            .chain(self.loves.iter().filter_map(|love| love.mbid.as_ref()))
+    }
+}
+
+/// One love on ListenBrainz, by what it was given: a MusicBrainz
+/// recording, ListenBrainz's own ID for a song sent as playing (its
+/// MSID), or both.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LoveId {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mbid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msid: Option<String>,
+}
+
+/// A song to love or unlove: where it is, and who and what it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lovable {
+    pub uri: SongUri,
+    /// The first credited.
+    pub artist: String,
+    pub title: String,
+    /// The album's name, or empty.
+    pub album: String,
+}
+
+impl From<&TrackRef> for Lovable {
+    fn from(track: &TrackRef) -> Self {
+        Self {
+            uri: track.uri.clone(),
+            artist: track.artists.first().map_or("", |a| a.name.as_str()).into(),
+            title: track.title.clone(),
+            album: track.album.name.clone(),
+        }
+    }
+}
+
+impl From<&TrackInfo> for Lovable {
+    fn from(track: &TrackInfo) -> Self {
+        Self {
+            uri: track.uri.clone(),
+            artist: track.main_artist.clone(),
+            title: track.title.clone(),
+            album: track.album.clone(),
+        }
     }
 }
 
@@ -71,14 +141,50 @@ impl Loved {
         for song in songs {
             let key = song.key();
             self.ids.extend(song.spotify_ids.iter().cloned());
-            self.mbids.extend(song.mbid.iter().cloned());
+            self.mbids.extend(song.mbids().cloned());
             if self.keys.insert(key.clone()) {
                 let at = self.place(&key);
                 self.songs.insert(at, song);
             } else if let Some(kept) = self.songs.iter_mut().find(|kept| kept.key() == key) {
-                merge_ids(kept, song.spotify_ids);
+                merge(kept, song);
             }
         }
+    }
+
+    /// Takes these songs out, by who and what they are.
+    pub fn remove(&mut self, gone: &[LovedSong]) {
+        let gone: HashSet<String> = gone.iter().map(LovedSong::key).collect();
+        self.songs.retain(|song| !gone.contains(&song.key()));
+        self.keys.clear();
+        self.ids.clear();
+        self.mbids.clear();
+        for song in &self.songs {
+            self.keys.insert(song.key());
+            self.ids.extend(song.spotify_ids.iter().cloned());
+            self.mbids.extend(song.mbids().cloned());
+        }
+    }
+
+    /// The loved songs `song` is taken for, by which its heart lights: by
+    /// its recording, its Spotify ID, or its name.
+    pub fn matching(&self, song: &Lovable) -> Vec<LovedSong> {
+        let recording = self.recordings.get(&song.uri);
+        let id = song.uri.spotify_id();
+        let key = key(&song.artist, &song.title);
+        self.songs
+            .iter()
+            .filter(|loved| {
+                recording.is_some_and(|mbid| loved.mbids().any(|m| m == mbid))
+                    || id.is_some_and(|id| loved.spotify_ids.iter().any(|i| i == id))
+                    || loved.key() == key
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The song's recording, as MusicBrainz has it, if learnt.
+    pub fn recording(&self, uri: &SongUri) -> Option<&String> {
+        self.recordings.get(uri)
     }
 
     /// Where a song not here goes, by its key.
@@ -118,6 +224,11 @@ impl Loved {
         self.is_loved(&track.uri, &track.main_artist, &track.title)
     }
 
+    /// A song to love or unlove.
+    pub fn lovable(&self, song: &Lovable) -> bool {
+        self.is_loved(&song.uri, &song.artist, &song.title)
+    }
+
     /// By artist, then title.
     pub fn songs(&self) -> &[LovedSong] {
         &self.songs
@@ -132,11 +243,21 @@ impl Loved {
     }
 }
 
-/// Adds the IDs `kept` doesn't have yet.
-fn merge_ids(kept: &mut LovedSong, ids: Vec<String>) {
-    for id in ids {
+/// Adds the IDs and loves of `same`, the same song, that `kept` doesn't
+/// have yet.
+fn merge(kept: &mut LovedSong, same: LovedSong) {
+    let loves = same.love_ids();
+    for id in same.spotify_ids {
         if !kept.spotify_ids.contains(&id) {
             kept.spotify_ids.push(id);
+        }
+    }
+    if kept.loves.is_empty() && !loves.is_empty() {
+        kept.loves = kept.love_ids();
+    }
+    for love in loves {
+        if !kept.loves.contains(&love) {
+            kept.loves.push(love);
         }
     }
 }
@@ -148,13 +269,13 @@ impl FromIterator<LovedSong> for Loved {
         songs.sort_by_cached_key(LovedSong::key);
         for song in songs {
             loved.ids.extend(song.spotify_ids.iter().cloned());
-            loved.mbids.extend(song.mbid.iter().cloned());
+            loved.mbids.extend(song.mbids().cloned());
             let key = song.key();
             if loved.keys.insert(key) {
                 loved.songs.push(song);
             } else if let Some(kept) = loved.songs.last_mut() {
                 // Sorted: the song it is the same as is the last.
-                merge_ids(kept, song.spotify_ids);
+                merge(kept, song);
             }
         }
         loved
@@ -248,6 +369,7 @@ mod tests {
             date: 0,
             mbid: None,
             spotify_ids: Vec::new(),
+            loves: Vec::new(),
         }
     }
 
@@ -419,6 +541,68 @@ mod tests {
         loved.add(vec![with_ids("A", "song", &["3", "1"])]);
         assert_eq!(loved.songs()[0].spotify_ids, ["1", "2", "3"]);
         assert!(loved.track(&track("3", "Other", "Other")));
+    }
+
+    fn love(mbid: Option<&str>, msid: Option<&str>) -> LoveId {
+        LoveId {
+            mbid: mbid.map(String::from),
+            msid: msid.map(String::from),
+        }
+    }
+
+    #[test]
+    fn the_same_song_loved_twice_is_unloved_by_both_loves() {
+        let heroes = LovedSong {
+            mbid: Some("a".into()),
+            loves: vec![love(Some("a"), None)],
+            ..song("David Bowie", "Heroes")
+        };
+        let remaster = LovedSong {
+            loves: vec![love(None, Some("s"))],
+            ..song("David Bowie", "Heroes - 2017 Remaster")
+        };
+        let loved: Loved = [heroes, remaster].into_iter().collect();
+        assert_eq!(loved.len(), 1);
+        assert_eq!(
+            loved.songs()[0].love_ids(),
+            [love(Some("a"), None), love(None, Some("s"))]
+        );
+        // Kept from before loves were, by its recording alone.
+        let old = LovedSong {
+            mbid: Some("b".into()),
+            ..song("A", "1")
+        };
+        assert_eq!(old.love_ids(), [love(Some("b"), None)]);
+        assert!(song("A", "1").love_ids().is_empty());
+    }
+
+    #[test]
+    fn a_song_matches_the_loves_its_heart_lights_by_and_they_go() {
+        let mut by_recording = song("Someone", "Else");
+        by_recording.mbid = Some("rec".into());
+        let mut loved: Loved = [
+            song("Radiohead", "Creep"),
+            by_recording,
+            with_ids("X", "Y", &["abc"]),
+            song("Other", "Song"),
+        ]
+        .into_iter()
+        .collect();
+        let creep = track("abc", "Radiohead", "Creep - 2008 Remaster");
+        loved.add_recordings(vec![(creep.uri.clone(), "rec".into())]);
+        let lovable = Lovable::from(&creep);
+        let mut found: Vec<String> = loved
+            .matching(&lovable)
+            .iter()
+            .map(|s| s.title.clone())
+            .collect();
+        found.sort();
+        assert_eq!(found, ["Creep", "Else", "Y"]);
+        assert!(loved.lovable(&lovable));
+        loved.remove(&loved.matching(&lovable));
+        assert!(!loved.lovable(&lovable));
+        assert_eq!(loved.len(), 1);
+        assert!(loved.contains("Other", "Song"));
     }
 
     #[test]

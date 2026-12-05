@@ -863,6 +863,7 @@ impl From<LovedSong> for CoreLovedSong {
             date: song.date,
             mbid: None,
             spotify_ids: Vec::new(),
+            loves: Vec::new(),
         }
     }
 }

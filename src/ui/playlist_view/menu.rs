@@ -1,15 +1,13 @@
 //! The rows' right-click menu, shared with the Spotify tab, and what it
 //! does to the selection.
 
-use std::collections::HashSet;
-
 use egui::{RichText, Ui};
 
 use super::selection::{Selection, remove, select_after, selected};
 use crate::action::{Actions, Desktop, LovedAction, PlaylistsAction};
+use crate::ui::View;
 use crate::ui::widgets::share_menu;
-use crate::ui::{LOVING, View};
-use spotless_core::listenbrainz::{ListenBrainzStatus, Loved, name_key, title_key};
+use spotless_core::listenbrainz::{ListenBrainzStatus, Lovable, Loved};
 use spotless_core::model::{Playlist, PlaylistId, TrackRef};
 
 /// What a row's right-click menu asked for, done to the selection.
@@ -203,8 +201,8 @@ pub(super) fn selected_tracks<'a>(
         .map(|entry| &entry.track)
 }
 
-/// For the row menu while songs can be loved ([`LOVING`], ListenBrainz
-/// connected): whether the songs are all loved there. Only worked out
+/// For the row menu while songs can be loved (ListenBrainz connected):
+/// whether the songs are all loved there. Only worked out
 /// while the menu is `open`.
 pub(crate) fn all_loved<'a>(
     view: &View,
@@ -215,27 +213,26 @@ pub(crate) fn all_loved<'a>(
         view.listenbrainz.status,
         ListenBrainzStatus::Connected { .. }
     );
-    (LOVING && connected).then(|| open && tracks.all(|track| view.loved.track(track)))
+    connected.then(|| open && tracks.all(|track| view.loved.track(track)))
 }
 
 /// Loves the songs on ListenBrainz, or unloves them: those not so
-/// already, each song once.
+/// already.
 pub(crate) fn love<'a>(
     loved: &Loved,
     tracks: impl Iterator<Item = &'a TrackRef>,
     love: bool,
     actions: &mut Actions,
 ) {
-    let mut sent = HashSet::new();
-    for track in tracks {
-        let artist = track.artists.first().map_or("", |a| a.name.as_str());
-        let song = (name_key(artist), title_key(&track.title));
-        if loved.track(track) != love && sent.insert(song) {
-            actions.push(LovedAction::SetLoved {
-                artist: artist.into(),
-                title: track.title.clone(),
-                loved: love,
-            });
-        }
+    let songs: Vec<Lovable> = tracks
+        .filter(|track| loved.track(track) != love)
+        .map(Lovable::from)
+        .collect();
+    if songs.is_empty() {
+        return;
     }
+    actions.push(match love {
+        true => LovedAction::Love(songs),
+        false => LovedAction::Unlove(songs),
+    });
 }
