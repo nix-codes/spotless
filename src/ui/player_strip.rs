@@ -4,7 +4,7 @@
 //! that has them, it is drawn from the skin's bitmaps (`skinned_strip`).
 
 use crate::ui::keys;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{
     Align, Align2, Color32, CursorIcon, FontId, Id, Layout, Rect, Response, Sense, Slider, Ui,
@@ -19,8 +19,11 @@ use crate::action::{
     Action, Actions, BrowseAction, LastFmAction, PlaybackAction, PlaylistsAction, ViewAction,
 };
 use spotless_core::lastfm::LastFmStatus;
+use spotless_core::listenbrainz::ListenBrainzStatus;
 use spotless_core::model::{EntryId, PlaylistId};
 use spotless_core::playback::{Status, TrackInfo};
+use spotless_core::scrobbling::{Delivery, Light, Progress, Service};
+use spotless_core::settings::Phosphor;
 
 pub const HEIGHT: f32 = 122.0;
 /// The LCD and the song's display beside it, with the volume row below.
@@ -406,6 +409,95 @@ pub(super) fn rates(view: &View) -> [&'static str; 2] {
     }
 }
 
+/// The SCROBBLED lamp's label.
+pub(super) const LAMP: &str = "SCROBBLED";
+/// How long each blink of the lamp, on and off, lasts when a service
+/// first has the listen: three of them.
+const LAMP_BLINK: Duration = Duration::from_millis(200);
+const LAMP_BLINKS: u32 = 3;
+
+/// The SCROBBLED lamp's colour and tooltip, while a song is loaded; dim,
+/// saying how to set it up, while no scrobbling service is connected.
+pub(super) fn scrobble_lamp(ui: &Ui, view: &View) -> Option<(Color32, String)> {
+    let lamp = view.scrobble;
+    let services: Vec<Service> = [
+        matches!(view.lastfm.status, LastFmStatus::Connected { .. }).then_some(Service::LastFm),
+        matches!(
+            view.listenbrainz.status,
+            ListenBrainzStatus::Connected { .. }
+        )
+        .then_some(Service::ListenBrainz),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !lamp.shown() {
+        return None;
+    }
+    let palette = view.palette;
+    let now = Instant::now();
+    let dim = palette.chrome.gamma_multiply(0.3);
+    if services.is_empty() {
+        let tip = "Not scrobbling: connect Last.fm or ListenBrainz in Settings, Scrobbling (F10)";
+        return Some((dim, keys::shown(tip)));
+    }
+    let colour = match lamp.light() {
+        Light::Dim => dim,
+        Light::Lit => palette.lcd,
+        Light::Trouble => trouble_colour(view.settings.phosphor),
+    };
+    // Off every other blink, just after the first service answered.
+    let blinking = lamp.answered.and_then(|answered| {
+        let blink = LAMP_BLINK.as_secs_f64();
+        let into = now.saturating_duration_since(answered).as_secs_f64();
+        let phase = (into / blink) as u32;
+        (phase < 2 * LAMP_BLINKS).then(|| {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(blink - into % blink));
+            phase % 2 == 1
+        })
+    });
+    let colour = if blinking == Some(true) { dim } else { colour };
+    Some((colour, lamp_tip(view, &services, now)))
+}
+
+/// Amber, unless the display already is.
+fn trouble_colour(phosphor: Phosphor) -> Color32 {
+    if phosphor == Phosphor::Amber {
+        Color32::from_rgb(0xff, 0x5a, 0x3a)
+    } else {
+        Color32::from_rgb(0xff, 0xb0, 0x00)
+    }
+}
+
+fn lamp_tip(view: &View, services: &[Service], now: Instant) -> String {
+    let lamp = view.scrobble;
+    if lamp.deliveries.is_empty() {
+        return match lamp.progress(now) {
+            Some(Progress::TooShort) => "Too short to scrobble (30 s or less)".into(),
+            Some(Progress::Left(left)) if !left.is_zero() => {
+                let s = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+                format!("Scrobbles after {}:{:02} more listening", s / 60, s % 60)
+            }
+            _ => "Scrobbling…".into(),
+        };
+    }
+    let mut tip = String::from("Scrobbled");
+    for service in services {
+        let name = service.name();
+        let known = lamp.deliveries.iter().find(|(s, _)| s == service);
+        tip.push_str(&match known.map(|(_, delivery)| delivery) {
+            Some(Delivery::Sent) => format!("\n{name}: sent"),
+            Some(Delivery::Waiting(why)) => {
+                format!("\n{name}: waiting, sent once it can be\n    {why}")
+            }
+            Some(Delivery::Refused(why)) => format!("\n{name}: refused\n    {why}"),
+            None => format!("\n{name}: sending…"),
+        });
+    }
+    tip
+}
+
 /// The song's length, or blank, at its width, while stopped.
 pub(super) fn length(view: &View) -> String {
     match &view.player.track {
@@ -540,6 +632,16 @@ fn info_row(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions
     ui.add_space(2.0);
     let [kbps, khz] = rates(view);
     ui.label(label(format!("{kbps} KBPS · {khz} KHZ")));
+    if let Some((colour, tip)) = scrobble_lamp(ui, view) {
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(LAMP)
+                .monospace()
+                .size(9.0)
+                .color(colour),
+        )
+        .on_hover_text(tip);
+    }
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let pl = small_button(ui, &palette, "PL", view.settings.playlists);
         pl_clicked(pl, view, actions);

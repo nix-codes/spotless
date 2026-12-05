@@ -20,6 +20,7 @@ mod connect;
 #[cfg(not(feature = "spotify-tab"))]
 #[path = "connect_off.rs"]
 mod connect;
+mod listener;
 mod player;
 mod retry;
 mod spotify_lists;
@@ -30,6 +31,7 @@ use super::{Command, Emit, Event, SessionState, Start};
 use crate::browser::Browser;
 use crate::lastfm::{self, Scrobbler};
 use crate::listenbrainz;
+use crate::scrobbling::Service;
 use crate::paths::Paths;
 use crate::playback::engine::{Engine, EngineEvent};
 use crate::playback::link::AudioLink;
@@ -61,9 +63,11 @@ pub(super) struct Worker {
     emit: Emit,
     session: Option<Session>,
     engine: Option<Engine>,
-    /// Follows the player and scrobbles, once `run` has started it.
+    /// Scrobbles to Last.fm, once `run` has started it.
     scrobbler: Option<Scrobbler>,
     listenbrainz: Option<listenbrainz::Scrobbler>,
+    /// Counts the listens for both, once `run` has started it.
+    listener: Option<listener::Listener>,
     /// Follows the account's other devices on the session.
     watch: Option<Watch>,
     /// Tells of changes to the account's playlists, on the session.
@@ -129,6 +133,7 @@ impl Worker {
             engine: None,
             scrobbler: None,
             listenbrainz: None,
+            listener: None,
             watch: None,
             playlist_changes: None,
             list_changes: None,
@@ -162,6 +167,11 @@ impl Worker {
                     lastfm::Report::State(state) => Event::LastFm(state),
                     lastfm::Report::Loved(loved) => Event::Loved(loved),
                     lastfm::Report::Error(message) => Event::Error(message),
+                    lastfm::Report::Delivered(timestamp, delivery) => Event::Delivered {
+                        service: Service::LastFm,
+                        timestamp,
+                        delivery,
+                    },
                 })
             }),
         ));
@@ -172,9 +182,21 @@ impl Worker {
                 emit(match report {
                     listenbrainz::Report::State(state) => Event::ListenBrainz(state),
                     listenbrainz::Report::Error(message) => Event::Error(message),
+                    listenbrainz::Report::Delivered(timestamp, delivery) => Event::Delivered {
+                        service: Service::ListenBrainz,
+                        timestamp,
+                        delivery,
+                    },
                 })
             }),
         ));
+        if let (Some(lastfm), Some(listenbrainz)) = (&self.scrobbler, &self.listenbrainz) {
+            self.listener = Some(listener::start(
+                lastfm.clone(),
+                listenbrainz.clone(),
+                Arc::clone(&self.emit),
+            ));
+        }
         self.start_engine();
         (self.emit)(Event::Session(SessionState::Connecting));
         self.retry.start();
@@ -346,8 +368,7 @@ impl Worker {
     /// Spotify play signed out too.
     fn start_engine(&mut self) {
         let emit = Arc::clone(&self.emit);
-        let scrobbler = self.scrobbler.clone();
-        let listenbrainz = self.listenbrainz.clone();
+        let listener = self.listener.clone();
         match Engine::new(
             None,
             Arc::clone(&self.songs),
@@ -358,11 +379,8 @@ impl Worker {
             Arc::new(move |event| {
                 emit(match event {
                     EngineEvent::Snapshot(snapshot) => {
-                        if let Some(scrobbler) = &scrobbler {
-                            scrobbler.snapshot(snapshot.clone());
-                        }
-                        if let Some(listenbrainz) = &listenbrainz {
-                            listenbrainz.snapshot(snapshot.clone());
+                        if let Some(listener) = &listener {
+                            listener.snapshot(snapshot.clone());
                         }
                         Event::Player(snapshot)
                     }

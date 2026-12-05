@@ -6,8 +6,8 @@
 //! This file hands each action and each of the backend's events to the
 //! part of the controller it belongs to, a file each (an action's kind
 //! names its part): `playback`, `playlists`, `browse`, `spotify_lists`,
-//! `lastfm`, `listenbrainz`, `spotify_tab`, `sync`, `view` and
-//! `settings`; `persist` saves.
+//! `lastfm`, `listenbrainz`, `scrobbling`, `spotify_tab`, `sync`, `view`
+//! and `settings`; `persist` saves.
 //!
 //! What only a desktop has (the window, the tray, media keys, skins and
 //! textures) stays with the interface, in `app.rs`.
@@ -22,6 +22,7 @@ mod listenbrainz;
 mod persist;
 mod playback;
 mod playlists;
+mod scrobbling;
 mod settings;
 mod spotify_lists;
 mod spotify_tab;
@@ -39,6 +40,7 @@ use crate::browser::{self, Browser};
 use crate::images::Cover;
 use crate::lastfm::{LastFmState, Loved, LovedSong};
 use crate::listenbrainz::ListenBrainzState;
+use crate::scrobbling::Lamp;
 use crate::model::catalog::Place;
 use crate::model::{Playback, Playlist, PlaylistId, TrackRef};
 use crate::paths::Paths;
@@ -227,6 +229,7 @@ impl Controller {
                 search: SearchState::SignedOut,
                 lastfm: LastFmState::default(),
                 listenbrainz: ListenBrainzState::default(),
+                scrobble: Lamp::default(),
                 loved: Loved::default(),
                 storage: None,
                 outputs: Loadable::Loading,
@@ -309,6 +312,12 @@ impl Controller {
                 Event::Search(search) => self.state.search = search,
                 Event::LastFm(lastfm) => self.lastfm_changed(lastfm),
                 Event::ListenBrainz(state) => self.listenbrainz_changed(state),
+                Event::Listening(listening) => self.listening(listening),
+                Event::Delivered {
+                    service,
+                    timestamp,
+                    delivery,
+                } => self.delivered(service, timestamp, delivery),
                 Event::Loved(loved) => self.state.loved = loved,
                 Event::Storage(storage) => self.state.storage = Some(storage),
                 Event::Outputs(outputs) => self.state.outputs = Loadable::Ready(outputs),

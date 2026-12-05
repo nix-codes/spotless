@@ -26,6 +26,7 @@ mod listenbrainz;
 mod persist;
 mod playback;
 mod playlists;
+mod scrobbling;
 mod session;
 mod spotify_lists;
 mod spotify_tab;

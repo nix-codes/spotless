@@ -3,7 +3,7 @@
 //! them.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -12,9 +12,9 @@ use super::api::{self, Failure, Keys};
 use super::{LastFmState, LastFmStatus, Loved};
 use crate::browser::Browser;
 use crate::paths::Paths;
-use crate::playback::engine::PlayerSnapshot;
-use crate::scrobbling::listen::{Heard, Listens};
-use crate::scrobbling::outbox::Outbox;
+use crate::scrobbling::Delivery;
+use crate::scrobbling::listen::Heard;
+use crate::scrobbling::outbox::{News, Outbox};
 use crate::store::save_private;
 
 /// How often the newest loved songs are read, catching those loved
@@ -32,13 +32,15 @@ pub enum Report {
     /// The songs loved, whenever they change.
     Loved(Loved),
     Error(String),
+    /// What became of the newest listen, by its timestamp.
+    Delivered(u64, Delivery),
 }
 
 pub type Notify = Arc<dyn Fn(Report) + Send + Sync>;
 
 enum Message {
-    /// The player's state, when it was seen (and the wall clock then).
-    Snapshot(PlayerSnapshot, Instant, u64),
+    /// A listen to tell the service of.
+    Heard(Heard),
     Connect(Keys),
     Disconnect,
     /// The browser approval ended, for these keys.
@@ -57,10 +59,8 @@ pub struct Scrobbler {
 }
 
 impl Scrobbler {
-    pub fn snapshot(&self, snapshot: PlayerSnapshot) {
-        let _ = self
-            .sender
-            .send(Message::Snapshot(snapshot, Instant::now(), unix_now()));
+    pub fn heard(&self, heard: Heard) {
+        let _ = self.sender.send(Message::Heard(heard));
     }
 
     /// Saves the API account and opens the browser to approve it.
@@ -93,7 +93,6 @@ pub fn start(paths: &Paths, browser: Browser, notify: Notify) -> Scrobbler {
         outbox: Outbox::load(paths.lastfm_queue()),
         paths: paths.clone(),
         signing_in: false,
-        listens: Listens::default(),
         http: reqwest::Client::new(),
         browser,
         notify,
@@ -171,7 +170,6 @@ struct Task {
     /// When all the loved songs were last read.
     loved_read: Option<Instant>,
     signing_in: bool,
-    listens: Listens,
     http: reqwest::Client,
     /// Opens the approval page.
     browser: Browser,
@@ -184,7 +182,6 @@ impl Task {
         self.report_state();
         (self.notify)(Report::Loved(self.loved.clone()));
         self.flush().await;
-        let mut ticks = tokio::time::interval(Duration::from_secs(5));
         // Its first tick, at once, reads them all.
         let mut loved_checks = tokio::time::interval(LOVED_CHECK);
         loved_checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -195,12 +192,6 @@ impl Task {
                     Some(message) => message,
                     None => return,
                 },
-                _ = ticks.tick() => {
-                    if let Some(heard) = self.listens.tick(Instant::now()) {
-                        self.heard(heard).await;
-                    }
-                    continue;
-                }
                 _ = loved_checks.tick() => {
                     self.check_loved().await;
                     continue;
@@ -222,11 +213,7 @@ impl Task {
 
     async fn handle(&mut self, message: Message) {
         match message {
-            Message::Snapshot(snapshot, at, unix_s) => {
-                for heard in self.listens.observe(&snapshot, at, unix_s) {
-                    self.heard(heard).await;
-                }
-            }
+            Message::Heard(heard) => self.heard(heard).await,
             Message::Connect(keys) => {
                 if self.signing_in {
                     return;
@@ -412,8 +399,9 @@ impl Task {
                 });
             }
             Heard::Scrobble(scrobble) => {
-                self.outbox.push(scrobble);
                 // While waiting to retry, the listen waits with the rest.
+                let news = self.outbox.push(scrobble);
+                self.tell(news);
                 if !self.outbox.waiting() {
                     self.flush().await;
                 }
@@ -434,18 +422,27 @@ impl Task {
             )
             .await;
             match result {
-                Ok(()) => self.outbox.sent(count),
+                Ok(()) => {
+                    let news = self.outbox.sent(count);
+                    self.tell(news);
+                }
                 Err(Failure::Later(message)) => {
-                    let wait = self.outbox.later(Instant::now());
+                    let (wait, news) = self.outbox.later(Instant::now(), &message);
+                    self.tell(news);
                     log::info!("{message}; trying again in {} s", wait.as_secs());
                     return;
                 }
                 Err(Failure::Refused(message)) => {
                     // Dropped: kept, they would block every later listen.
                     log::warn!("Last.fm refused {count} listens: {message}");
-                    self.outbox.sent(count);
+                    let news = self.outbox.refused(count, &message);
+                    self.tell(news);
                 }
                 Err(Failure::SignedOut(message)) => {
+                    let news = self
+                        .outbox
+                        .held(&format!("{message} Connect again in Settings."));
+                    self.tell(news);
                     self.sign_out();
                     (self.notify)(Report::Error(format!(
                         "{message} Connect again in Settings, Scrobbling."
@@ -473,6 +470,12 @@ impl Task {
         (self.notify)(Report::Loved(Loved::default()));
     }
 
+    fn tell(&self, news: News) {
+        if let Some((timestamp, delivery)) = news {
+            (self.notify)(Report::Delivered(timestamp, delivery));
+        }
+    }
+
     fn report_state(&self) {
         let status = if self.signing_in {
             LastFmStatus::SigningIn
@@ -489,11 +492,4 @@ impl Task {
             secret: self.saved.secret.clone(),
         }));
     }
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }

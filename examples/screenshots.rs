@@ -269,6 +269,7 @@ impl Demo {
             search: &state.search,
             lastfm: &state.lastfm,
             listenbrainz: &state.listenbrainz,
+            scrobble: &state.scrobble,
             loved: &state.loved,
             web_client_id: None,
             settings: &state.settings,

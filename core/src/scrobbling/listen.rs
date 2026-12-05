@@ -7,8 +7,9 @@
 //! service should hear comes out. Time is passed in, so the rules are
 //! tested without waiting.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use super::lamp::Progress;
 use crate::model::{SongSource, SongUri};
 use crate::playback::engine::{PlayerSnapshot, Status};
 
@@ -36,14 +37,26 @@ pub struct Scrobble {
     pub timestamp: u64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
     NowPlaying(Song),
     Scrobble(Scrobble),
 }
 
+/// How the listen in progress stands, for the SCROBBLED lamp.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listening {
+    /// Which listen: a song played again is a new one.
+    pub serial: u64,
+    /// When it first played (Unix seconds), as its scrobble has it.
+    pub started: Option<u64>,
+    pub progress: Progress,
+    pub playing: bool,
+}
+
 /// The listen in progress.
 struct Listen {
+    serial: u64,
     uri: SongUri,
     song: Song,
     duration_ms: u32,
@@ -60,6 +73,8 @@ struct Listen {
 #[derive(Default)]
 pub struct Listens {
     current: Option<Listen>,
+    /// The last listen's serial.
+    serial: u64,
 }
 
 impl Listens {
@@ -82,7 +97,9 @@ impl Listens {
                 && !(snapshot.position_ms < 3_000 && listen.position_ms > 30_000)
         });
         if !same {
+            self.serial += 1;
             self.current = Some(Listen {
+                serial: self.serial,
                 uri: track.uri.clone(),
                 song: Song {
                     artist: track.main_artist.clone(),
@@ -120,9 +137,49 @@ impl Listens {
         listen.add_played(now);
         listen.check()
     }
+
+    /// How the listen in progress stands at `now`; None while no song is
+    /// loaded.
+    pub fn listening(&self, now: Instant) -> Option<Listening> {
+        let listen = self.current.as_ref()?;
+        Some(Listening {
+            serial: listen.serial,
+            started: listen.started,
+            progress: listen.progress(now),
+            playing: listen.playing_since.is_some(),
+        })
+    }
+
+    /// When the listen in progress counts, if it keeps playing.
+    pub fn due(&self, now: Instant) -> Option<Instant> {
+        let listen = self.current.as_ref()?;
+        listen.playing_since?;
+        match listen.progress(now) {
+            Progress::Left(left) => Some(now + left),
+            Progress::TooShort | Progress::Counted => None,
+        }
+    }
 }
 
 impl Listen {
+    fn enough_ms(&self) -> u64 {
+        (self.duration_ms as u64 / 2).min(ENOUGH_MS)
+    }
+
+    fn progress(&self, now: Instant) -> Progress {
+        if self.duration_ms <= MIN_LENGTH_MS {
+            return Progress::TooShort;
+        }
+        if self.scrobbled {
+            return Progress::Counted;
+        }
+        let playing = self
+            .playing_since
+            .map_or(0, |since| now.saturating_duration_since(since).as_millis() as u64);
+        let played = self.played_ms + playing;
+        Progress::Left(Duration::from_millis(self.enough_ms().saturating_sub(played)))
+    }
+
     fn add_played(&mut self, now: Instant) {
         // Only while playing: stopped or paused, there is no clock to move.
         if let Some(since) = self.playing_since.as_mut() {
@@ -132,8 +189,7 @@ impl Listen {
     }
 
     fn check(&mut self) -> Option<Heard> {
-        let enough = (self.duration_ms as u64 / 2).min(ENOUGH_MS);
-        if self.scrobbled || self.duration_ms <= MIN_LENGTH_MS || self.played_ms < enough {
+        if self.scrobbled || self.duration_ms <= MIN_LENGTH_MS || self.played_ms < self.enough_ms() {
             return None;
         }
         self.scrobbled = true;
@@ -228,6 +284,32 @@ mod tests {
         );
         // Once only.
         assert_eq!(listens.tick(start + Duration::from_secs(90)), None);
+    }
+
+    #[test]
+    fn the_listen_says_how_long_is_left_and_when_it_is_due() {
+        let mut listens = Listens::default();
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let uri = "spotify:track:a";
+        listens.observe(&snapshot(uri, 100, Status::Playing, 0), at(0), 1_000);
+        let listening = listens.listening(at(20)).unwrap();
+        assert_eq!(listening.progress, Progress::Left(Duration::from_secs(30)));
+        assert_eq!((listening.started, listening.playing), (Some(1_000), true));
+        assert_eq!(listens.due(at(20)), Some(at(50)));
+        listens.observe(&snapshot(uri, 100, Status::Paused, 20), at(20), 1_020);
+        assert_eq!(listens.due(at(30)), None);
+        assert_eq!(
+            listens.listening(at(30)).unwrap().progress,
+            Progress::Left(Duration::from_secs(30))
+        );
+        listens.observe(&snapshot(uri, 100, Status::Playing, 20), at(40), 1_040);
+        assert!(listens.tick(at(70)).is_some());
+        assert_eq!(listens.listening(at(70)).unwrap().progress, Progress::Counted);
+        let short = "spotify:track:b";
+        listens.observe(&snapshot(short, 30, Status::Playing, 0), at(71), 1_071);
+        let listening = listens.listening(at(71)).unwrap();
+        assert_eq!((listening.progress, listening.serial), (Progress::TooShort, 2));
     }
 
     #[test]

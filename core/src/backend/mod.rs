@@ -20,6 +20,8 @@ use crate::browser::Browser;
 use crate::images::CoverImage;
 use crate::lastfm::{LastFmState, Loved, LovedSong, api::Keys};
 use crate::listenbrainz::ListenBrainzState;
+use crate::scrobbling::listen::Listening;
+use crate::scrobbling::{Delivery, Service};
 use crate::model::catalog::{
     Discography, MegaFolder, SearchResults, Songs, SpotifyPlaylist, SpotifyTarget,
 };
@@ -338,6 +340,15 @@ pub(crate) enum Event {
     Storage(Storage),
     LastFm(LastFmState),
     ListenBrainz(ListenBrainzState),
+    /// How the listen in progress stands; None while no song is loaded.
+    Listening(Option<Listening>),
+    /// What a scrobbling service made of the listen that started at
+    /// `timestamp`.
+    Delivered {
+        service: Service,
+        timestamp: u64,
+        delivery: Delivery,
+    },
     /// The songs loved on Last.fm.
     Loved(Loved),
     /// The outputs to choose from; None when they can't be listed.

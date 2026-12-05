@@ -798,6 +798,7 @@ mod tests {
             search: &SearchState::SignedOut,
             lastfm: &lastfm,
             listenbrainz: &listenbrainz,
+            scrobble: &Default::default(),
             loved: &loved,
             web_client_id: None,
             settings: &settings,

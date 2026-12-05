@@ -78,6 +78,8 @@ pub struct View<'a> {
     pub search: &'a SearchState,
     pub lastfm: &'a spotless_core::lastfm::LastFmState,
     pub listenbrainz: &'a spotless_core::listenbrainz::ListenBrainzState,
+    /// The SCROBBLED lamp.
+    pub scrobble: &'a spotless_core::scrobbling::Lamp,
     /// The songs loved on Last.fm, for their hearts.
     pub loved: &'a spotless_core::lastfm::Loved,
     /// The personal app search signs in with.

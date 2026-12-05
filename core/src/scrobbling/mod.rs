@@ -1,9 +1,15 @@
 //! What the scrobbling services share: when a song counts as listened to
-//! (`listen`), and the listens kept on disk until a service takes them
-//! (`outbox`).
+//! (`listen`), the listens kept on disk until a service takes them
+//! (`outbox`), and the SCROBBLED lamp that shows how the song playing
+//! stands with them (`lamp`).
 
-pub mod listen;
-pub mod outbox;
+internal! {
+    mod listen;
+    mod outbox;
+}
+mod lamp;
+
+pub use lamp::{Delivery, Lamp, Light, Progress, Service};
 
 /// What a failed call to a service means for what comes next.
 #[derive(Debug)]

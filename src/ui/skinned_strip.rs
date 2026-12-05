@@ -12,10 +12,10 @@ use egui::{
 };
 
 use super::player_strip::{
-    HEART_ROOM, HEIGHT, NEXT_TIP, PAUSE_TIP, PLAY_TIP, PREVIOUS_TIP, REPEAT_TIP, SHUFFLE_TIP,
+    HEART_ROOM, HEIGHT, LAMP, NEXT_TIP, PAUSE_TIP, PLAY_TIP, PREVIOUS_TIP, REPEAT_TIP, SHUFFLE_TIP,
     display_clicked, eject_clicked, eq_clicked, follow_press, heart, heart_song, held, length,
-    now_lines, pl_clicked, rates, stop_clicked, time_clicked, time_seconds, time_shown,
-    vis_clicked,
+    now_lines, pl_clicked, rates, scrobble_lamp, stop_clicked, time_clicked, time_seconds,
+    time_shown, vis_clicked,
 };
 use super::skin_paint::SkinPaint;
 use super::widgets::KeyTag;
@@ -427,6 +427,17 @@ fn info_row(
             palette.chrome,
         );
         x = text.right() + GAP * unit;
+    }
+    if let Some((colour, tip)) = scrobble_lamp(ui, view) {
+        let text = painter.text(
+            pos2(x, rect.center().y),
+            Align2::LEFT_CENTER,
+            LAMP,
+            FontId::monospace(9.0),
+            colour,
+        );
+        ui.interact(text, ui.id().with("scrobble lamp"), Sense::hover())
+            .on_hover_text(tip);
     }
     let Some(pl) = paint.size("pl", unit) else {
         return;

@@ -3,7 +3,7 @@
 //! ListenBrainz takes them.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -11,23 +11,25 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use super::api;
 use super::{ListenBrainzState, ListenBrainzStatus};
 use crate::paths::Paths;
-use crate::playback::engine::PlayerSnapshot;
+use crate::scrobbling::Delivery;
 use crate::scrobbling::Failure;
-use crate::scrobbling::listen::{Heard, Listens};
-use crate::scrobbling::outbox::Outbox;
+use crate::scrobbling::listen::Heard;
+use crate::scrobbling::outbox::{News, Outbox};
 use crate::store::save_private;
 
 /// What the scrobbler tells the interface.
 pub enum Report {
     State(ListenBrainzState),
     Error(String),
+    /// What became of the newest listen, by its timestamp.
+    Delivered(u64, Delivery),
 }
 
 pub type Notify = Arc<dyn Fn(Report) + Send + Sync>;
 
 enum Message {
-    /// The player's state, when it was seen (and the wall clock then).
-    Snapshot(PlayerSnapshot, Instant, u64),
+    /// A listen to tell the service of.
+    Heard(Heard),
     Connect(String),
     Disconnect,
 }
@@ -39,10 +41,8 @@ pub struct Scrobbler {
 }
 
 impl Scrobbler {
-    pub fn snapshot(&self, snapshot: PlayerSnapshot) {
-        let _ = self
-            .sender
-            .send(Message::Snapshot(snapshot, Instant::now(), unix_now()));
+    pub fn heard(&self, heard: Heard) {
+        let _ = self.sender.send(Message::Heard(heard));
     }
 
     /// Checks the token with ListenBrainz and scrobbles with it if it's
@@ -64,7 +64,6 @@ pub fn start(paths: &Paths, notify: Notify) -> Scrobbler {
         outbox: Outbox::load(paths.listenbrainz_queue()),
         paths: paths.clone(),
         checking: false,
-        listens: Listens::default(),
         http: reqwest::Client::new(),
         notify,
     };
@@ -108,7 +107,6 @@ struct Task {
     /// Listens ListenBrainz hasn't taken yet.
     outbox: Outbox,
     checking: bool,
-    listens: Listens,
     http: reqwest::Client,
     notify: Notify,
 }
@@ -117,7 +115,6 @@ impl Task {
     async fn run(mut self, mut receiver: UnboundedReceiver<Message>) {
         self.report_state();
         self.flush().await;
-        let mut ticks = tokio::time::interval(Duration::from_secs(5));
         loop {
             let retry = self.outbox.retry_at();
             let message = tokio::select! {
@@ -125,12 +122,6 @@ impl Task {
                     Some(message) => message,
                     None => return,
                 },
-                _ = ticks.tick() => {
-                    if let Some(heard) = self.listens.tick(Instant::now()) {
-                        self.heard(heard).await;
-                    }
-                    continue;
-                }
                 _ = async {
                     match retry {
                         Some(at) => tokio::time::sleep_until(at.into()).await,
@@ -148,11 +139,7 @@ impl Task {
 
     async fn handle(&mut self, message: Message) {
         match message {
-            Message::Snapshot(snapshot, at, unix_s) => {
-                for heard in self.listens.observe(&snapshot, at, unix_s) {
-                    self.heard(heard).await;
-                }
-            }
+            Message::Heard(heard) => self.heard(heard).await,
             Message::Connect(token) => self.connect(token).await,
             Message::Disconnect => self.sign_out(),
         }
@@ -205,8 +192,9 @@ impl Task {
                 });
             }
             Heard::Scrobble(scrobble) => {
-                self.outbox.push(scrobble);
                 // While waiting to retry, the listen waits with the rest.
+                let news = self.outbox.push(scrobble);
+                self.tell(news);
                 if !self.outbox.waiting() {
                     self.flush().await;
                 }
@@ -220,18 +208,27 @@ impl Task {
             let batch = self.outbox.first(api::BATCH);
             let count = batch.len();
             match api::listens(&self.http, &self.saved.token, batch).await {
-                Ok(()) => self.outbox.sent(count),
+                Ok(()) => {
+                    let news = self.outbox.sent(count);
+                    self.tell(news);
+                }
                 Err(Failure::Later(message)) => {
-                    let wait = self.outbox.later(Instant::now());
+                    let (wait, news) = self.outbox.later(Instant::now(), &message);
+                    self.tell(news);
                     log::info!("{message}; trying again in {} s", wait.as_secs());
                     return;
                 }
                 Err(Failure::Refused(message)) => {
                     // Dropped: kept, they would block every later listen.
                     log::warn!("ListenBrainz refused {count} listens: {message}");
-                    self.outbox.sent(count);
+                    let news = self.outbox.refused(count, &message);
+                    self.tell(news);
                 }
                 Err(Failure::SignedOut(message)) => {
+                    let news = self
+                        .outbox
+                        .held(&format!("{message} Connect again in Settings."));
+                    self.tell(news);
                     self.sign_out();
                     (self.notify)(Report::Error(format!(
                         "{message} Connect again in Settings, Scrobbling."
@@ -250,6 +247,12 @@ impl Task {
         self.report_state();
     }
 
+    fn tell(&self, news: News) {
+        if let Some((timestamp, delivery)) = news {
+            (self.notify)(Report::Delivered(timestamp, delivery));
+        }
+    }
+
     fn report_state(&self) {
         let status = if self.checking {
             ListenBrainzStatus::Checking
@@ -265,11 +268,4 @@ impl Task {
             token: self.saved.token.clone(),
         }));
     }
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }

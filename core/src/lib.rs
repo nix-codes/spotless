@@ -28,6 +28,7 @@ pub mod lastfm;
 pub mod listenbrainz;
 pub mod model;
 pub mod playback;
+pub mod scrobbling;
 pub mod session;
 pub mod settings;
 pub mod spotify;
@@ -40,7 +41,6 @@ internal! {
     mod mega;
     mod paths;
     mod phosphor;
-    mod scrobbling;
     mod store;
 }
 

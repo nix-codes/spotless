@@ -543,6 +543,7 @@ impl eframe::App for App {
             search: &state.search,
             lastfm: &state.lastfm,
             listenbrainz: &state.listenbrainz,
+            scrobble: &state.scrobble,
             loved: &state.loved,
             web_client_id: web_client_id.as_deref(),
             settings: &state.settings,
