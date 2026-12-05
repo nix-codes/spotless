@@ -22,6 +22,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 mod browse;
 mod lastfm;
+mod listenbrainz;
 mod persist;
 mod playback;
 mod playlists;

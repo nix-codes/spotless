@@ -3,8 +3,8 @@
 //! desktop's own itself.
 
 pub use spotless_core::action::{
-    Action, BrowseAction, LastFmAction, PlaybackAction, PlaylistsAction, SettingsAction,
-    SpotifyListsAction, SpotifyTabAction, SyncAction, ViewAction,
+    Action, BrowseAction, LastFmAction, ListenBrainzAction, PlaybackAction, PlaylistsAction,
+    SettingsAction, SpotifyListsAction, SpotifyTabAction, SyncAction, ViewAction,
 };
 
 /// What only the desktop does, beside the core's [`Action`]s.
@@ -66,6 +66,12 @@ impl From<SettingsAction> for AnyAction {
 
 impl From<LastFmAction> for AnyAction {
     fn from(action: LastFmAction) -> Self {
+        Self::Core(action.into())
+    }
+}
+
+impl From<ListenBrainzAction> for AnyAction {
+    fn from(action: ListenBrainzAction) -> Self {
         Self::Core(action.into())
     }
 }

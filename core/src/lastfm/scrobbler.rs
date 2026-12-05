@@ -9,17 +9,14 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::api::{self, Failure, Keys};
-use super::listen::{Heard, Listens, Scrobble};
 use super::{LastFmState, LastFmStatus, Loved};
 use crate::browser::Browser;
 use crate::paths::Paths;
 use crate::playback::engine::PlayerSnapshot;
+use crate::scrobbling::listen::{Heard, Listens};
+use crate::scrobbling::outbox::Outbox;
 use crate::store::save_private;
 
-/// Listens kept for Last.fm at most; the oldest go first.
-const QUEUE_LIMIT: usize = 2000;
-const FIRST_RETRY: Duration = Duration::from_secs(60);
-const LAST_RETRY: Duration = Duration::from_secs(30 * 60);
 /// How often the newest loved songs are read, catching those loved
 /// elsewhere.
 const LOVED_CHECK: Duration = Duration::from_secs(5 * 60);
@@ -93,12 +90,10 @@ pub fn start(paths: &Paths, browser: Browser, notify: Notify) -> Scrobbler {
         loved: SavedLoved::load(paths, &saved.user),
         loved_read: None,
         saved,
-        queue: load_queue(paths),
+        outbox: Outbox::load(paths.lastfm_queue()),
         paths: paths.clone(),
         signing_in: false,
         listens: Listens::default(),
-        retry: None,
-        delay: FIRST_RETRY,
         http: reqwest::Client::new(),
         browser,
         notify,
@@ -170,15 +165,13 @@ impl SavedLoved {
 struct Task {
     paths: Paths,
     saved: Saved,
-    queue: Vec<Scrobble>,
+    /// Listens Last.fm hasn't taken yet.
+    outbox: Outbox,
     loved: Loved,
     /// When all the loved songs were last read.
     loved_read: Option<Instant>,
     signing_in: bool,
     listens: Listens,
-    /// When to try the queue again after Last.fm couldn't take it.
-    retry: Option<Instant>,
-    delay: Duration,
     http: reqwest::Client,
     /// Opens the approval page.
     browser: Browser,
@@ -196,7 +189,7 @@ impl Task {
         let mut loved_checks = tokio::time::interval(LOVED_CHECK);
         loved_checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let retry = self.retry;
+            let retry = self.outbox.retry_at();
             let message = tokio::select! {
                 message = receiver.recv() => match message {
                     Some(message) => message,
@@ -218,7 +211,7 @@ impl Task {
                         None => std::future::pending().await,
                     }
                 } => {
-                    self.retry = None;
+                    self.outbox.now();
                     self.flush().await;
                     continue;
                 }
@@ -311,7 +304,7 @@ impl Task {
             Err(Failure::SignedOut(message)) => {
                 self.sign_out();
                 (self.notify)(Report::Error(format!(
-                    "{message} Connect again in Settings, Last.fm."
+                    "{message} Connect again in Settings, Scrobbling."
                 )));
             }
             Err(failure) => {
@@ -419,14 +412,9 @@ impl Task {
                 });
             }
             Heard::Scrobble(scrobble) => {
-                self.queue.push(scrobble);
-                if self.queue.len() > QUEUE_LIMIT {
-                    let extra = self.queue.len() - QUEUE_LIMIT;
-                    self.queue.drain(..extra);
-                }
-                self.save_queue();
+                self.outbox.push(scrobble);
                 // While waiting to retry, the listen waits with the rest.
-                if self.retry.is_none() {
+                if !self.outbox.waiting() {
                     self.flush().await;
                 }
             }
@@ -435,37 +423,32 @@ impl Task {
 
     /// Sends what is queued, a batch at a time, until done or refused.
     async fn flush(&mut self) {
-        while self.saved.connected() && !self.queue.is_empty() {
-            let count = self.queue.len().min(api::BATCH);
+        while self.saved.connected() && !self.outbox.is_empty() {
+            let batch = self.outbox.first(api::BATCH);
+            let count = batch.len();
             let result = api::scrobble(
                 &self.http,
                 &self.saved.keys(),
                 &self.saved.session_key,
-                &self.queue[..count],
+                batch,
             )
             .await;
             match result {
-                Ok(()) => {
-                    self.queue.drain(..count);
-                    self.save_queue();
-                    self.delay = FIRST_RETRY;
-                }
+                Ok(()) => self.outbox.sent(count),
                 Err(Failure::Later(message)) => {
-                    log::info!("{message}; trying again in {} s", self.delay.as_secs());
-                    self.retry = Some(Instant::now() + self.delay);
-                    self.delay = (self.delay * 2).min(LAST_RETRY);
+                    let wait = self.outbox.later(Instant::now());
+                    log::info!("{message}; trying again in {} s", wait.as_secs());
                     return;
                 }
                 Err(Failure::Refused(message)) => {
                     // Dropped: kept, they would block every later listen.
                     log::warn!("Last.fm refused {count} listens: {message}");
-                    self.queue.drain(..count);
-                    self.save_queue();
+                    self.outbox.sent(count);
                 }
                 Err(Failure::SignedOut(message)) => {
                     self.sign_out();
                     (self.notify)(Report::Error(format!(
-                        "{message} Connect again in Settings, Last.fm."
+                        "{message} Connect again in Settings, Scrobbling."
                     )));
                     return;
                 }
@@ -478,7 +461,7 @@ impl Task {
         self.saved.session_key.clear();
         self.saved.user.clear();
         self.saved.save(&self.paths);
-        self.retry = None;
+        self.outbox.now();
         self.report_state();
         self.loved = Loved::default();
         self.loved_read = None;
@@ -506,30 +489,6 @@ impl Task {
             secret: self.saved.secret.clone(),
         }));
     }
-
-    fn save_queue(&self) {
-        let path = self.paths.lastfm_queue();
-        let result = if self.queue.is_empty() {
-            match std::fs::remove_file(&path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-                _ => Ok(()),
-            }
-        } else {
-            serde_json::to_vec(&self.queue)
-                .map_err(anyhow::Error::from)
-                .and_then(|bytes| save_private(&path, &bytes))
-        };
-        if let Err(error) = result {
-            log::error!("unable to save the Last.fm queue: {error:#}");
-        }
-    }
-}
-
-fn load_queue(paths: &Paths) -> Vec<Scrobble> {
-    std::fs::read(paths.lastfm_queue())
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
 }
 
 fn unix_now() -> u64 {

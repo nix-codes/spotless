@@ -744,8 +744,9 @@ mod tests {
     /// desktop first.
     fn on_android(action: &spotless_core::action::Action) -> bool {
         use spotless_core::action::{
-            Action as Core, BrowseAction, LastFmAction, PlaybackAction, PlaylistsAction,
-            SettingsAction, SpotifyListsAction, SpotifyTabAction, SyncAction, ViewAction,
+            Action as Core, BrowseAction, LastFmAction, ListenBrainzAction, PlaybackAction,
+            PlaylistsAction, SettingsAction, SpotifyListsAction, SpotifyTabAction, SyncAction,
+            ViewAction,
         };
         match action {
             Core::Settings(action) => match action {
@@ -770,6 +771,11 @@ mod tests {
                 | LastFmAction::PlayLoved(..) => true,
                 // Not in the app yet.
                 LastFmAction::DropLoved(..) => false,
+            },
+            // Not in the app yet.
+            Core::ListenBrainz(action) => match action {
+                ListenBrainzAction::ConnectListenBrainz(..)
+                | ListenBrainzAction::DisconnectListenBrainz => false,
             },
             Core::Playback(action) => match action {
                 PlaybackAction::Play

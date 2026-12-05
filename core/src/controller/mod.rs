@@ -5,9 +5,9 @@
 //!
 //! This file hands each action and each of the backend's events to the
 //! part of the controller it belongs to, a file each (an action's kind
-//! names its part): `playback`,
-//! `playlists`, `browse`, `spotify_lists`, `lastfm`, `spotify_tab`,
-//! `sync`, `view` and `settings`; `persist` saves.
+//! names its part): `playback`, `playlists`, `browse`, `spotify_lists`,
+//! `lastfm`, `listenbrainz`, `spotify_tab`, `sync`, `view` and
+//! `settings`; `persist` saves.
 //!
 //! What only a desktop has (the window, the tray, media keys, skins and
 //! textures) stays with the interface, in `app.rs`.
@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 mod browse;
 mod lastfm;
+mod listenbrainz;
 mod persist;
 mod playback;
 mod playlists;
@@ -37,6 +38,7 @@ use crate::browse::{Browse, Loadable};
 use crate::browser::{self, Browser};
 use crate::images::Cover;
 use crate::lastfm::{LastFmState, Loved, LovedSong};
+use crate::listenbrainz::ListenBrainzState;
 use crate::model::catalog::Place;
 use crate::model::{Playback, Playlist, PlaylistId, TrackRef};
 use crate::paths::Paths;
@@ -224,6 +226,7 @@ impl Controller {
                 settings,
                 search: SearchState::SignedOut,
                 lastfm: LastFmState::default(),
+                listenbrainz: ListenBrainzState::default(),
                 loved: Loved::default(),
                 storage: None,
                 outputs: Loadable::Loading,
@@ -305,6 +308,7 @@ impl Controller {
                 }
                 Event::Search(search) => self.state.search = search,
                 Event::LastFm(lastfm) => self.lastfm_changed(lastfm),
+                Event::ListenBrainz(state) => self.listenbrainz_changed(state),
                 Event::Loved(loved) => self.state.loved = loved,
                 Event::Storage(storage) => self.state.storage = Some(storage),
                 Event::Outputs(outputs) => self.state.outputs = Loadable::Ready(outputs),
@@ -387,6 +391,7 @@ impl Controller {
         match action.into() {
             Action::Settings(action) => self.apply_settings(action),
             Action::LastFm(action) => self.apply_lastfm(action),
+            Action::ListenBrainz(action) => self.apply_listenbrainz(action),
             Action::Playback(action) => self.apply_playback(action),
             Action::Playlists(action) => self.apply_playlists(action),
             Action::Sync(action) => self.apply_sync(action),

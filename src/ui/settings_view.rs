@@ -18,7 +18,8 @@ use super::update_view::{release, update_button};
 use super::widgets::{field, small_action, small_button, text_button};
 use super::{View, scrollbar};
 use crate::action::{
-    Actions, BrowseAction, Desktop, LastFmAction, SettingsAction, SpotifyTabAction,
+    Actions, BrowseAction, Desktop, LastFmAction, ListenBrainzAction, SettingsAction,
+    SpotifyTabAction,
 };
 use crate::skin;
 use crate::tray;
@@ -26,6 +27,7 @@ use crate::update::{self, Status};
 use spotless_core::browse::Loadable;
 use spotless_core::lastfm::LastFmStatus;
 use spotless_core::lastfm::is_key;
+use spotless_core::listenbrainz::{ListenBrainzStatus, is_token};
 use spotless_core::session::{SearchState, SessionState};
 use spotless_core::settings::Store;
 use spotless_core::settings::{AUDIO_CACHE_SIZES, SPOTIFY_TAB};
@@ -34,9 +36,11 @@ use spotless_core::spotify::REDIRECT_URI;
 const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 const LASTFM_CREATE: &str = "https://www.last.fm/api/account/create";
+const LISTENBRAINZ_SETTINGS: &str = "https://listenbrainz.org/settings/";
 const FIELD_ID: &str = "settings-client-id";
 const KEY_FIELD_ID: &str = "settings-lastfm-key";
 const SECRET_FIELD_ID: &str = "settings-lastfm-secret";
+const TOKEN_FIELD_ID: &str = "settings-listenbrainz-token";
 /// The interface sizes − and + step through.
 const ZOOMS: [f32; 9] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5];
 
@@ -53,7 +57,7 @@ const HEADER_GAP: f32 = 6.0;
 pub enum Category {
     #[default]
     Account,
-    LastFm,
+    Scrobbling,
     Playback,
     Display,
     Window,
@@ -66,7 +70,7 @@ pub enum Category {
 const CATEGORIES: &[(Category, &str)] = if tray::EXISTS {
     &[
         (Category::Account, "Account"),
-        (Category::LastFm, "Last.fm"),
+        (Category::Scrobbling, "Scrobbling"),
         (Category::Playback, "Playback"),
         (Category::Display, "Display"),
         (Category::Window, "Window"),
@@ -76,7 +80,7 @@ const CATEGORIES: &[(Category, &str)] = if tray::EXISTS {
 } else {
     &[
         (Category::Account, "Account"),
-        (Category::LastFm, "Last.fm"),
+        (Category::Scrobbling, "Scrobbling"),
         (Category::Playback, "Playback"),
         (Category::Display, "Display"),
         (Category::Storage, "Storage"),
@@ -98,6 +102,7 @@ pub struct Form {
     client_id: String,
     lastfm_key: String,
     lastfm_secret: String,
+    listenbrainz_token: String,
     /// The text field to put the keyboard in next frame.
     focus_field: Option<Item>,
     copied: bool,
@@ -123,6 +128,10 @@ enum Item {
     /// CONNECT, or DISCONNECT once connected.
     LastFmConnect,
     LastFmLink,
+    ListenBrainzToken,
+    /// CONNECT, or DISCONNECT once connected.
+    ListenBrainzConnect,
+    ListenBrainzLink,
     Levelling,
     SpotifyTab,
     /// One of the outputs listed, 0 being the system's default.
@@ -161,6 +170,7 @@ pub fn open(view: &View, category: Category) -> Form {
         client_id: view.web_client_id.unwrap_or_default().to_string(),
         lastfm_key: view.lastfm.api_key.clone(),
         lastfm_secret: view.lastfm.secret.clone(),
+        listenbrainz_token: view.listenbrainz.token.clone(),
         focus_field: None,
         copied: false,
     }
@@ -297,7 +307,10 @@ pub fn draw(
                         c.account(ui);
                         c.search(ui);
                     }
-                    Category::LastFm => c.lastfm(ui),
+                    Category::Scrobbling => {
+                        c.lastfm(ui);
+                        c.listenbrainz(ui);
+                    }
                     Category::Playback => c.playback(ui, &outputs),
                     Category::Display => c.display(ui),
                     Category::Window => c.window(ui),
@@ -367,11 +380,14 @@ fn items(category: Category, view: &View, outputs: usize) -> Vec<Item> {
                 .chain([Item::ClientId, Item::SearchConnect, Item::Link, Item::Copy])
                 .collect()
         }
-        Category::LastFm => vec![
+        Category::Scrobbling => vec![
             Item::LastFmKey,
             Item::LastFmSecret,
             Item::LastFmConnect,
             Item::LastFmLink,
+            Item::ListenBrainzToken,
+            Item::ListenBrainzConnect,
+            Item::ListenBrainzLink,
         ],
         Category::Playback => [Item::Levelling]
             .into_iter()
@@ -426,7 +442,10 @@ fn enter_option(ui: &Ui, form: &mut Form, item: Item) {
     form.in_options = true;
     form.item = Some(item);
     form.reveal = true;
-    if matches!(item, Item::ClientId | Item::LastFmKey | Item::LastFmSecret) {
+    if matches!(
+        item,
+        Item::ClientId | Item::LastFmKey | Item::LastFmSecret | Item::ListenBrainzToken
+    ) {
         form.focus_field = Some(item);
     } else {
         surrender_fields(ui);
@@ -435,7 +454,7 @@ fn enter_option(ui: &Ui, form: &mut Form, item: Item) {
 
 /// Takes the keyboard out of the text fields.
 fn surrender_fields(ui: &Ui) {
-    for id in [FIELD_ID, KEY_FIELD_ID, SECRET_FIELD_ID] {
+    for id in [FIELD_ID, KEY_FIELD_ID, SECRET_FIELD_ID, TOKEN_FIELD_ID] {
         ui.ctx().memory_mut(|m| m.surrender_focus(Id::new(id)));
     }
 }
@@ -596,7 +615,7 @@ impl Controls<'_, '_> {
             LastFmStatus::SigningIn => ("WAITING FOR YOUR BROWSER".to_string(), false),
             LastFmStatus::Connected { user } => (format!("CONNECTED AS {user}"), true),
         };
-        row(ui, palette, "Status", |ui| {
+        row(ui, palette, "Last.fm", |ui| {
             let color = if connected {
                 palette.accent
             } else {
@@ -704,6 +723,108 @@ impl Controls<'_, '_> {
                     palette,
                     "Paste its API key and shared secret above, then CONNECT and allow Spotless in your browser.",
                 );
+            });
+        });
+    }
+
+    fn listenbrainz(&mut self, ui: &mut Ui) {
+        let palette = self.palette;
+        let state = self.view.listenbrainz;
+        let (status, connected) = match &state.status {
+            ListenBrainzStatus::Off => ("NOT CONNECTED".to_string(), false),
+            ListenBrainzStatus::Checking => ("CHECKING THE TOKEN".to_string(), false),
+            ListenBrainzStatus::Connected { user } => (format!("CONNECTED AS {user}"), true),
+        };
+        row(ui, palette, "ListenBrainz", |ui| {
+            let color = if connected {
+                palette.accent
+            } else {
+                palette.current
+            };
+            ui.label(RichText::new(status).monospace().color(color));
+            note(
+                ui,
+                palette,
+                "Spotless scrobbles the songs you play to ListenBrainz: free, and run by a non-profit.",
+            );
+        });
+        let token = self.form.listenbrainz_token.trim().to_string();
+        let valid = is_token(&token);
+        let changed = token != state.token;
+        let ready =
+            valid && state.status != ListenBrainzStatus::Checking && (changed || !connected);
+        row(ui, palette, "User token", |ui| {
+            ui.horizontal(|ui| {
+                let field = field(
+                    ui,
+                    TextEdit::singleline(&mut self.form.listenbrainz_token)
+                        .id(Id::new(TOKEN_FIELD_ID))
+                        .hint_text("36 letters, digits and dashes")
+                        .password(true)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(270.0),
+                );
+                self.field_focus(&field, Item::ListenBrainzToken);
+                let submitted = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if connected && !changed {
+                    let button = small_button(ui, palette, "DISCONNECT", false);
+                    self.ring(ui, Item::ListenBrainzConnect, &button);
+                    if button.clicked() || (self.pressed)(Item::ListenBrainzConnect) {
+                        self.actions
+                            .push(ListenBrainzAction::DisconnectListenBrainz);
+                    }
+                } else {
+                    let button = small_action(ui, palette, "CONNECT", ready);
+                    self.ring(ui, Item::ListenBrainzConnect, &button);
+                    if ready
+                        && (button.clicked()
+                            || (self.pressed)(Item::ListenBrainzConnect)
+                            || submitted)
+                    {
+                        self.actions
+                            .push(ListenBrainzAction::ConnectListenBrainz(token.clone()));
+                    }
+                }
+            });
+            if !token.is_empty() && !valid {
+                note(
+                    ui,
+                    palette,
+                    "A token is 36 letters, digits and dashes, on your ListenBrainz settings page.",
+                );
+            } else if connected && changed {
+                note(
+                    ui,
+                    palette,
+                    "CONNECT to scrobble as this token's user instead.",
+                );
+            } else if connected {
+                note(
+                    ui,
+                    palette,
+                    "Listens ListenBrainz can't take at once are kept and sent later.",
+                );
+            }
+        });
+        row(ui, palette, "Setting it up", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                step(ui, palette, "1.");
+                label(ui, palette, "Sign in at");
+                let link =
+                    ui.link(RichText::new("listenbrainz.org/settings").color(palette.accent));
+                self.ring(ui, Item::ListenBrainzLink, &link);
+                if link.clicked() || (self.pressed)(Item::ListenBrainzLink) {
+                    open_in_browser(LISTENBRAINZ_SETTINGS);
+                }
+                label(
+                    ui,
+                    palette,
+                    "with a MusicBrainz account (free) and copy your user token.",
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                step(ui, palette, "2.");
+                label(ui, palette, "Paste it above, then CONNECT.");
             });
         });
     }

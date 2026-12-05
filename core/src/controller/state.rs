@@ -8,6 +8,7 @@ use super::SyncStatus;
 use crate::backend::{SearchState, SessionState, Storage};
 use crate::browse::{Browse, Loadable};
 use crate::lastfm::{LastFmState, Loved};
+use crate::listenbrainz::ListenBrainzState;
 use crate::model::{EntryId, Snapshot, Library, Playlist, PlaylistId, TrackRef};
 use crate::playback::engine::{PlayerSnapshot, Status, TrackInfo};
 use crate::playback::outputs::Output;
@@ -42,6 +43,7 @@ pub struct State {
     pub browse: Browse,
     pub search: SearchState,
     pub lastfm: LastFmState,
+    pub listenbrainz: ListenBrainzState,
     /// The songs loved on Last.fm, for their hearts.
     pub loved: Loved,
     /// What the caches hold, once measured.

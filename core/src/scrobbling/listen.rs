@@ -1,9 +1,11 @@
-//! When a song counts as listened to, by Last.fm's rules: it is longer than
-//! 30 s and has played for half its length or 4 minutes, whichever comes
-//! first. Time spent paused or skipped over by a seek doesn't count.
+//! When a song counts as listened to, by Last.fm's rules, which
+//! ListenBrainz shares: it is longer than 30 s and has played for half its
+//! length or 4 minutes, whichever comes first. Time spent paused or skipped
+//! over by a seek doesn't count.
 //!
-//! The player's snapshots are fed in as they come; what Last.fm should hear
-//! comes out. Time is passed in, so the rules are tested without waiting.
+//! The player's snapshots are fed in as they come; what a scrobbling
+//! service should hear comes out. Time is passed in, so the rules are
+//! tested without waiting.
 
 use std::time::Instant;
 
@@ -15,13 +17,16 @@ const MIN_LENGTH_MS: u32 = 30_000;
 /// Played this long, any longer song counts.
 const ENOUGH_MS: u64 = 240_000;
 
-/// A song as Last.fm takes it.
+/// A song as a scrobbling service takes it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Song {
     pub artist: String,
     pub title: String,
     pub album: String,
     pub duration_s: u32,
+    /// Its Spotify ID, for ListenBrainz to link the listen to the song.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spotify_id: Option<String>,
 }
 
 /// A listen to send: the song, and when it started (Unix seconds).
@@ -59,7 +64,7 @@ pub struct Listens {
 
 impl Listens {
     /// Takes the player's latest snapshot, at `now` (`unix_s` on the wall
-    /// clock), and tells what Last.fm should hear of it.
+    /// clock), and tells what a scrobbling service should hear of it.
     pub fn observe(&mut self, snapshot: &PlayerSnapshot, now: Instant, unix_s: u64) -> Vec<Heard> {
         let mut heard = Vec::new();
         if let Some(listen) = &mut self.current {
@@ -84,6 +89,7 @@ impl Listens {
                     title: track.title.clone(),
                     album: track.album.clone(),
                     duration_s: track.duration_ms / 1000,
+                    spotify_id: track.uri.spotify_id().map(String::from),
                 },
                 duration_ms: track.duration_ms,
                 started: None,
@@ -138,7 +144,7 @@ impl Listen {
     }
 }
 
-/// Songs only: podcast episodes aren't scrobbled. Last.fm goes by the
+/// Songs only: podcast episodes aren't scrobbled. The services go by the
 /// artist and title, so a song of any source known counts.
 fn is_song(uri: &SongUri) -> bool {
     match uri.source() {
@@ -215,6 +221,7 @@ mod tests {
                     title: "Roygbiv".into(),
                     album: "Music Has the Right to Children".into(),
                     duration_s: 100,
+                    spotify_id: Some("a".into()),
                 },
                 timestamp: 1_000,
             }))

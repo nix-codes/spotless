@@ -25,6 +25,7 @@ pub mod action;
 pub mod browse;
 pub mod demo;
 pub mod lastfm;
+pub mod listenbrainz;
 pub mod model;
 pub mod playback;
 pub mod session;
@@ -39,6 +40,7 @@ internal! {
     mod mega;
     mod paths;
     mod phosphor;
+    mod scrobbling;
     mod store;
 }
 

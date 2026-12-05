@@ -14,9 +14,10 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use super::listen::{Scrobble, Song};
 use super::loved::LovedSong;
 use crate::browser::{self, Browser};
+pub use crate::scrobbling::Failure;
+use crate::scrobbling::listen::{Scrobble, Song};
 
 const API_URL: &str = "https://ws.audioscrobbler.com/2.0/";
 const AUTH_URL: &str = "https://www.last.fm/api/auth";
@@ -32,25 +33,6 @@ const APPROVAL_WAIT: Duration = Duration::from_secs(300);
 pub struct Keys {
     pub api_key: String,
     pub secret: String,
-}
-
-/// What a failed call means for what comes next.
-#[derive(Debug)]
-pub enum Failure {
-    /// The approval was withdrawn or the keys changed: sign in again.
-    SignedOut(String),
-    /// Last.fm or the network is down for now: try again later.
-    Later(String),
-    /// Last.fm won't take this request; trying again won't help.
-    Refused(String),
-}
-
-impl std::fmt::Display for Failure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Failure::SignedOut(m) | Failure::Later(m) | Failure::Refused(m) => f.write_str(m),
-        }
-    }
 }
 
 /// Opens Last.fm's approval page and waits for the user to allow

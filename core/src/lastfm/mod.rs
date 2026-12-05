@@ -19,7 +19,6 @@
 internal! {
     mod api;
     mod found;
-    mod listen;
     mod loved;
 }
 mod scrobbler;

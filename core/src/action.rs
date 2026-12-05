@@ -12,6 +12,7 @@ use crate::model::{ArtistRef, EntryId, Order, PlaylistId, TrackRef};
 pub enum Action {
     Settings(SettingsAction),
     LastFm(LastFmAction),
+    ListenBrainz(ListenBrainzAction),
     Playback(PlaybackAction),
     Playlists(PlaylistsAction),
     Sync(SyncAction),
@@ -66,6 +67,14 @@ pub enum LastFmAction {
     DropLoved(Vec<LovedSong>, usize),
     /// Finds a song loved on Last.fm on Spotify and plays it as PlayNow.
     PlayLoved(LovedSong),
+}
+
+/// ListenBrainz: connecting with the user's token.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListenBrainzAction {
+    /// Checks this user token with ListenBrainz and scrobbles with it.
+    ConnectListenBrainz(String),
+    DisconnectListenBrainz,
 }
 
 /// The player's buttons, and songs played from a playlist or Browse.
@@ -302,6 +311,12 @@ impl From<SettingsAction> for Action {
 impl From<LastFmAction> for Action {
     fn from(action: LastFmAction) -> Self {
         Self::LastFm(action)
+    }
+}
+
+impl From<ListenBrainzAction> for Action {
+    fn from(action: ListenBrainzAction) -> Self {
+        Self::ListenBrainz(action)
     }
 }
 

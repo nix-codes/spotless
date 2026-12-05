@@ -19,6 +19,7 @@ use crate::browse::{Removal, Unlisted};
 use crate::browser::Browser;
 use crate::images::CoverImage;
 use crate::lastfm::{LastFmState, Loved, LovedSong, api::Keys};
+use crate::listenbrainz::ListenBrainzState;
 use crate::model::catalog::{
     Discography, MegaFolder, SearchResults, Songs, SpotifyPlaylist, SpotifyTarget,
 };
@@ -144,6 +145,9 @@ pub(crate) enum Command {
         title: String,
         loved: bool,
     },
+    /// Checks this ListenBrainz token and scrobbles with it.
+    ListenBrainzConnect(String),
+    ListenBrainzDisconnect,
     /// For the Spotify tab.
     Spotify(
         #[cfg_attr(
@@ -333,6 +337,7 @@ pub(crate) enum Event {
     },
     Storage(Storage),
     LastFm(LastFmState),
+    ListenBrainz(ListenBrainzState),
     /// The songs loved on Last.fm.
     Loved(Loved),
     /// The outputs to choose from; None when they can't be listed.

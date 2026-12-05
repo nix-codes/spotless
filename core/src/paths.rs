@@ -75,6 +75,16 @@ impl Paths {
         self.config.join("lastfm-queue.json")
     }
 
+    /// The ListenBrainz token and whose it is (private).
+    pub fn listenbrainz(&self) -> PathBuf {
+        self.config.join("listenbrainz.json")
+    }
+
+    /// Listens ListenBrainz hasn't taken yet.
+    pub fn listenbrainz_queue(&self) -> PathBuf {
+        self.config.join("listenbrainz-queue.json")
+    }
+
     /// The songs loved on Last.fm, as last read.
     pub fn lastfm_loved(&self) -> PathBuf {
         self.config.join("lastfm-loved.json")

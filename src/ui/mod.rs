@@ -77,6 +77,7 @@ pub struct View<'a> {
     pub covers: &'a HashMap<String, Cover>,
     pub search: &'a SearchState,
     pub lastfm: &'a spotless_core::lastfm::LastFmState,
+    pub listenbrainz: &'a spotless_core::listenbrainz::ListenBrainzState,
     /// The songs loved on Last.fm, for their hearts.
     pub loved: &'a spotless_core::lastfm::Loved,
     /// The personal app search signs in with.

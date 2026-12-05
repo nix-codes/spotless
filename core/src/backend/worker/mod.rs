@@ -29,6 +29,7 @@ mod sync;
 use super::{Command, Emit, Event, SessionState, Start};
 use crate::browser::Browser;
 use crate::lastfm::{self, Scrobbler};
+use crate::listenbrainz;
 use crate::paths::Paths;
 use crate::playback::engine::{Engine, EngineEvent};
 use crate::playback::link::AudioLink;
@@ -62,6 +63,7 @@ pub(super) struct Worker {
     engine: Option<Engine>,
     /// Follows the player and scrobbles, once `run` has started it.
     scrobbler: Option<Scrobbler>,
+    listenbrainz: Option<listenbrainz::Scrobbler>,
     /// Follows the account's other devices on the session.
     watch: Option<Watch>,
     /// Tells of changes to the account's playlists, on the session.
@@ -126,6 +128,7 @@ impl Worker {
             session: None,
             engine: None,
             scrobbler: None,
+            listenbrainz: None,
             watch: None,
             playlist_changes: None,
             list_changes: None,
@@ -159,6 +162,16 @@ impl Worker {
                     lastfm::Report::State(state) => Event::LastFm(state),
                     lastfm::Report::Loved(loved) => Event::Loved(loved),
                     lastfm::Report::Error(message) => Event::Error(message),
+                })
+            }),
+        ));
+        let emit = Arc::clone(&self.emit);
+        self.listenbrainz = Some(listenbrainz::start(
+            &self.paths,
+            Arc::new(move |report| {
+                emit(match report {
+                    listenbrainz::Report::State(state) => Event::ListenBrainz(state),
+                    listenbrainz::Report::Error(message) => Event::Error(message),
                 })
             }),
         ));
@@ -334,6 +347,7 @@ impl Worker {
     fn start_engine(&mut self) {
         let emit = Arc::clone(&self.emit);
         let scrobbler = self.scrobbler.clone();
+        let listenbrainz = self.listenbrainz.clone();
         match Engine::new(
             None,
             Arc::clone(&self.songs),
@@ -346,6 +360,9 @@ impl Worker {
                     EngineEvent::Snapshot(snapshot) => {
                         if let Some(scrobbler) = &scrobbler {
                             scrobbler.snapshot(snapshot.clone());
+                        }
+                        if let Some(listenbrainz) = &listenbrainz {
+                            listenbrainz.snapshot(snapshot.clone());
                         }
                         Event::Player(snapshot)
                     }
@@ -449,6 +466,16 @@ impl Worker {
             } => {
                 if let Some(scrobbler) = &self.scrobbler {
                     scrobbler.love(artist, title, loved);
+                }
+            }
+            Command::ListenBrainzConnect(token) => {
+                if let Some(listenbrainz) = &self.listenbrainz {
+                    listenbrainz.connect(token);
+                }
+            }
+            Command::ListenBrainzDisconnect => {
+                if let Some(listenbrainz) = &self.listenbrainz {
+                    listenbrainz.disconnect();
                 }
             }
             Command::Player(_)
