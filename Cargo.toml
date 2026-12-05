@@ -107,9 +107,15 @@ raw-window-handle = "0.6"
 # librespot's proxy support uses the same rustls as everything else.
 hyper-proxy2 = { git = "https://github.com/crmne/hyper-proxy2", rev = "efca4811371ddae81c06be168de54194938d70b1" }
 
+[profile.dev]
+# Enough for file and line in backtraces; full debug info made each debug
+# binary, and every example, hundreds of megabytes.
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 # Dependencies optimised even in debug builds: audio decoding is too slow otherwise.
 opt-level = 2
+debug = false
 
 [profile.dev.package.spotless-core]
 # The core too: a phone's camera has each frame read for a Spotify Code.
