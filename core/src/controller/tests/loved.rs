@@ -1,4 +1,4 @@
-//! Songs loved on Last.fm.
+//! Songs loved on ListenBrainz.
 
 use super::*;
 
@@ -11,8 +11,10 @@ fn loved_songs_land_where_they_were_dropped_once_found() {
         artist: "A".into(),
         title: title.into(),
         date: 0,
+        mbid: None,
+        spotify_ids: Vec::new(),
     };
-    rig.controller.apply(LastFmAction::DropLoved(
+    rig.controller.apply(LovedAction::DropLoved(
         vec![loved("Song 7"), loved("Gone"), loved("Song 8")],
         1,
     ));
@@ -47,4 +49,16 @@ fn loved_songs_land_where_they_were_dropped_once_found() {
         result: Ok(vec![Some(entry(9).track)]),
     });
     assert_eq!(rig.songs().len(), 4);
+}
+
+#[test]
+fn loving_a_song_only_says_it_isnt_there_yet() {
+    let mut rig = Rig::new("love");
+    rig.controller.apply(LovedAction::SetLoved {
+        artist: "A".into(),
+        title: "Song".into(),
+        loved: true,
+    });
+    assert!(rig.controller.state().loved.is_empty());
+    assert!(rig.controller.state().notice.is_some());
 }

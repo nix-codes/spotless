@@ -745,7 +745,7 @@ impl Controls<'_, '_> {
             note(
                 ui,
                 palette,
-                "Spotless scrobbles the songs you play to ListenBrainz: free, and run by a non-profit.",
+                "Spotless scrobbles the songs you play to ListenBrainz: free, and run by a non-profit. Hearts are your ListenBrainz loves.",
             );
         });
         let token = self.form.listenbrainz_token.trim().to_string();

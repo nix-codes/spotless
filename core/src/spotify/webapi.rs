@@ -20,7 +20,7 @@ use librespot_oauth::{OAuthClient, OAuthClientBuilder, OAuthToken};
 use serde_json::Value;
 
 use crate::browser::{self, Browser};
-use crate::lastfm::loved::name_key;
+use crate::listenbrainz::loved::{name_key, title_key};
 use crate::model::catalog::{Release, ReleaseGroup, SearchResults};
 use crate::model::{AlbumPlace, AlbumRef, ArtistRef, TrackRef};
 use crate::store::save_private;
@@ -135,7 +135,7 @@ impl WebApi {
     }
 
     /// The song by `artist` (its first artist) called `title` on Spotify,
-    /// matched as loved songs are (by `loved::name_key`), if any.
+    /// matched as loved songs are (`name_key`, `title_key`), if any.
     pub async fn find_song(&mut self, artist: &str, title: &str) -> Result<Option<TrackRef>> {
         // Quotes would end the fields early.
         let (bare_artist, bare_title) = (artist.replace('"', ""), title.replace('"', ""));
@@ -315,7 +315,7 @@ fn named_artist(body: &Value, name: &str) -> Option<ArtistRef> {
 /// The first song in the results by `artist` first and called `title`, as
 /// loved songs are matched.
 fn named_song(body: &Value, artist: &str, title: &str) -> Option<TrackRef> {
-    let (artist, title) = (name_key(artist), name_key(title));
+    let (artist, title) = (name_key(artist), title_key(title));
     body["tracks"]["items"]
         .as_array()?
         .iter()
@@ -325,7 +325,7 @@ fn named_song(body: &Value, artist: &str, title: &str) -> Option<TrackRef> {
                 .artists
                 .first()
                 .is_some_and(|first| name_key(&first.name) == artist)
-                && name_key(&track.title) == title
+                && title_key(&track.title) == title
         })
 }
 

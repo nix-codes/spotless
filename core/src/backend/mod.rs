@@ -18,8 +18,8 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use crate::browse::{Removal, Unlisted};
 use crate::browser::Browser;
 use crate::images::CoverImage;
-use crate::lastfm::{LastFmState, Loved, LovedSong, api::Keys};
-use crate::listenbrainz::ListenBrainzState;
+use crate::lastfm::{LastFmState, api::Keys};
+use crate::listenbrainz::{ListenBrainzState, Loved, LovedSong};
 use crate::scrobbling::listen::Listening;
 use crate::scrobbling::{Delivery, Service};
 use crate::model::catalog::{
@@ -68,8 +68,8 @@ pub(crate) enum Command {
     },
     /// The Spotify artist with this name, for a similar artist opened.
     FindArtist(String),
-    /// These songs loved on Last.fm, on Spotify; answered with
-    /// `Event::SongsFound` and this ID.
+    /// These loved songs on Spotify, by their Spotify IDs or else by name;
+    /// answered with `Event::SongsFound` and this ID.
     FindSongs {
         id: u64,
         songs: Vec<LovedSong>,
@@ -141,12 +141,6 @@ pub(crate) enum Command {
     /// Saves this Last.fm API account and approves it in the browser.
     LastFmConnect(Keys),
     LastFmDisconnect,
-    /// Loves a song on Last.fm, or doesn't any more.
-    LastFmLove {
-        artist: String,
-        title: String,
-        loved: bool,
-    },
     /// Checks this ListenBrainz token and scrobbles with it.
     ListenBrainzConnect(String),
     ListenBrainzDisconnect,
@@ -349,7 +343,7 @@ pub(crate) enum Event {
         timestamp: u64,
         delivery: Delivery,
     },
-    /// The songs loved on Last.fm.
+    /// The songs loved on ListenBrainz.
     Loved(Loved),
     /// The outputs to choose from; None when they can't be listed.
     Outputs(Option<Vec<Output>>),

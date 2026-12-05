@@ -96,7 +96,7 @@ pub(super) struct Worker {
     /// Held while search's browser approval runs, so it runs once.
     search_approval: Arc<tokio::sync::Mutex<()>>,
     /// Loved songs found on Spotify so far.
-    found: Arc<tokio::sync::Mutex<lastfm::found::Found>>,
+    found: Arc<tokio::sync::Mutex<listenbrainz::found::Found>>,
     http: reqwest::Client,
     /// Reads public MEGA folders opened from their links.
     mega: Arc<crate::mega::api::Api>,
@@ -118,7 +118,7 @@ impl Worker {
     ) -> Self {
         let (devices, device_reports) = unbounded_channel();
         let (signed_in, sign_in_reports) = unbounded_channel();
-        let found = Arc::new(tokio::sync::Mutex::new(lastfm::found::Found::load(&paths)));
+        let found = Arc::new(tokio::sync::Mutex::new(listenbrainz::found::Found::load(&paths)));
         let songs = Arc::new(start.audio_cache.open(&paths));
         Self {
             paths,
@@ -165,7 +165,6 @@ impl Worker {
             Arc::new(move |report| {
                 emit(match report {
                     lastfm::Report::State(state) => Event::LastFm(state),
-                    lastfm::Report::Loved(loved) => Event::Loved(loved),
                     lastfm::Report::Error(message) => Event::Error(message),
                     lastfm::Report::Delivered(timestamp, delivery) => Event::Delivered {
                         service: Service::LastFm,
@@ -181,6 +180,7 @@ impl Worker {
             Arc::new(move |report| {
                 emit(match report {
                     listenbrainz::Report::State(state) => Event::ListenBrainz(state),
+                    listenbrainz::Report::Loved(loved) => Event::Loved(loved),
                     listenbrainz::Report::Error(message) => Event::Error(message),
                     listenbrainz::Report::Delivered(timestamp, delivery) => Event::Delivered {
                         service: Service::ListenBrainz,
@@ -475,15 +475,6 @@ impl Worker {
             Command::LastFmDisconnect => {
                 if let Some(scrobbler) = &self.scrobbler {
                     scrobbler.disconnect();
-                }
-            }
-            Command::LastFmLove {
-                artist,
-                title,
-                loved,
-            } => {
-                if let Some(scrobbler) = &self.scrobbler {
-                    scrobbler.love(artist, title, loved);
                 }
             }
             Command::ListenBrainzConnect(token) => {

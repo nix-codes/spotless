@@ -45,13 +45,15 @@ pub enum Page {
 }
 
 /// Browse's tabs: the catalogue, searched, the account's own Spotify
-/// playlists, and the songs loved on Last.fm.
+/// playlists, and the songs loved on ListenBrainz.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BrowseTab {
     #[default]
     Search,
     Spotify,
-    LastFm,
+    /// LAST.FM before the loves moved to ListenBrainz.
+    #[serde(alias = "LastFm")]
+    Loved,
 }
 
 /// Songs taken out of a Spotify playlist or Liked Songs, to put back.

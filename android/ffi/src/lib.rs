@@ -300,8 +300,8 @@ pub enum Action {
         secret: String,
     },
     DisconnectLastFm,
-    /// Loves a song on Last.fm, by its first artist and title, or doesn't
-    /// any more.
+    /// Loves a song on ListenBrainz, by its first artist and title, or
+    /// doesn't any more (not there yet: it only says so).
     SetLoved {
         artist: String,
         title: String,
@@ -528,11 +528,11 @@ pub enum Action {
     PlayNow {
         track: Track,
     },
-    /// Finds songs loved on Last.fm on Spotify and adds them.
+    /// Finds loved songs on Spotify and adds them.
     AddLoved {
         songs: Vec<LovedSong>,
     },
-    /// Finds a song loved on Last.fm on Spotify and plays it as PlayNow.
+    /// Finds a loved song on Spotify and plays it as PlayNow.
     PlayLoved {
         song: LovedSong,
     },
@@ -568,8 +568,8 @@ pub enum Action {
 impl From<Action> for spotless_core::action::Action {
     fn from(action: Action) -> Self {
         use spotless_core::action::{
-            BrowseAction, LastFmAction, PlaybackAction, PlaylistsAction, SettingsAction,
-            SpotifyListsAction, SpotifyTabAction, SyncAction, ViewAction,
+            BrowseAction, LastFmAction, LovedAction, PlaybackAction, PlaylistsAction,
+            SettingsAction, SpotifyListsAction, SpotifyTabAction, SyncAction, ViewAction,
         };
         match action {
             Action::SignIn => SettingsAction::SignIn.into(),
@@ -590,7 +590,7 @@ impl From<Action> for spotless_core::action::Action {
                 artist,
                 title,
                 loved,
-            } => LastFmAction::SetLoved {
+            } => LovedAction::SetLoved {
                 artist,
                 title,
                 loved,
@@ -708,9 +708,9 @@ impl From<Action> for spotless_core::action::Action {
             Action::Revealed => BrowseAction::Revealed.into(),
             Action::PlayNow { track } => PlaybackAction::PlayNow(track.into()).into(),
             Action::AddLoved { songs } => {
-                LastFmAction::AddLoved(songs.into_iter().map(Into::into).collect()).into()
+                LovedAction::AddLoved(songs.into_iter().map(Into::into).collect()).into()
             }
-            Action::PlayLoved { song } => LastFmAction::PlayLoved(song.into()).into(),
+            Action::PlayLoved { song } => LovedAction::PlayLoved(song.into()).into(),
             Action::CopyTo { playlist, tracks } => PlaylistsAction::CopyTo(
                 PlaylistId(playlist),
                 tracks.into_iter().map(Into::into).collect(),
@@ -744,9 +744,9 @@ mod tests {
     /// desktop first.
     fn on_android(action: &spotless_core::action::Action) -> bool {
         use spotless_core::action::{
-            Action as Core, BrowseAction, LastFmAction, ListenBrainzAction, PlaybackAction,
-            PlaylistsAction, SettingsAction, SpotifyListsAction, SpotifyTabAction, SyncAction,
-            ViewAction,
+            Action as Core, BrowseAction, LastFmAction, ListenBrainzAction, LovedAction,
+            PlaybackAction, PlaylistsAction, SettingsAction, SpotifyListsAction, SpotifyTabAction,
+            SyncAction, ViewAction,
         };
         match action {
             Core::Settings(action) => match action {
@@ -764,13 +764,14 @@ mod tests {
                 SettingsAction::ListOutputs | SettingsAction::SetOutput(..) => false,
             },
             Core::LastFm(action) => match action {
-                LastFmAction::ConnectLastFm(..)
-                | LastFmAction::DisconnectLastFm
-                | LastFmAction::SetLoved { .. }
-                | LastFmAction::AddLoved(..)
-                | LastFmAction::PlayLoved(..) => true,
+                LastFmAction::ConnectLastFm(..) | LastFmAction::DisconnectLastFm => true,
+            },
+            Core::Loved(action) => match action {
+                LovedAction::SetLoved { .. }
+                | LovedAction::AddLoved(..)
+                | LovedAction::PlayLoved(..) => true,
                 // Not in the app yet.
-                LastFmAction::DropLoved(..) => false,
+                LovedAction::DropLoved(..) => false,
             },
             // Not in the app yet.
             Core::ListenBrainz(action) => match action {

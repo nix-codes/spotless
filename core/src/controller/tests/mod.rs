@@ -4,7 +4,7 @@
 use super::persist::SAVE_DELAY;
 use super::*;
 use crate::action::{
-    BrowseAction, LastFmAction, PlaybackAction, PlaylistsAction, SettingsAction,
+    BrowseAction, LovedAction, PlaybackAction, PlaylistsAction, SettingsAction,
     SpotifyListsAction, SpotifyTabAction, SyncAction, ViewAction,
 };
 use crate::backend::SpotifyRequest;
@@ -21,7 +21,7 @@ use std::sync::mpsc;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 mod browse;
-mod lastfm;
+mod loved;
 mod listenbrainz;
 mod persist;
 mod playback;

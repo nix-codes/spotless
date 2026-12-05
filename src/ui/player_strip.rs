@@ -14,9 +14,9 @@ use egui::{
 use super::widgets::{
     Glyph, KeyTag, glyph_button, glyph_toggle, paint_glyph, paint_heart, small_button,
 };
-use super::{Inputs, View, theme};
+use super::{Inputs, LOVING, View, theme};
 use crate::action::{
-    Action, Actions, BrowseAction, LastFmAction, PlaybackAction, PlaylistsAction, ViewAction,
+    Action, Actions, BrowseAction, LovedAction, PlaybackAction, PlaylistsAction, ViewAction,
 };
 use spotless_core::lastfm::LastFmStatus;
 use spotless_core::listenbrainz::ListenBrainzStatus;
@@ -230,46 +230,56 @@ fn draw_title(ui: &Ui, rect: Rect, view: &View) {
     }
 }
 
-/// The song the display's heart is for, while Last.fm is connected: the
-/// player's.
+/// The song the display's heart is for: the player's.
 pub(super) fn heart_song<'a>(view: &View<'a>) -> Option<&'a TrackInfo> {
-    let connected = matches!(view.lastfm.status, LastFmStatus::Connected { .. });
-    if !connected || view.player.status == Status::Loading {
+    if view.player.status == Status::Loading {
         return None;
     }
     view.player.track.as_ref()
 }
 
 /// The heart at the right end of the song's display `rect`, full while
-/// the song is loved on Last.fm; a click loves it or unloves it.
+/// the song is loved on ListenBrainz; with [`LOVING`], a click loves it or
+/// unloves it. Dim, saying how, while ListenBrainz isn't connected.
 pub(super) fn heart(ui: &Ui, rect: Rect, view: &View, color: Color32, actions: &mut Actions) {
     let Some(track) = heart_song(view) else {
         return;
     };
+    let connected = matches!(
+        view.listenbrainz.status,
+        ListenBrainzStatus::Connected { .. }
+    );
+    let clickable = LOVING && connected;
     let spot = Rect::from_center_size(
         pos2(rect.right() - HEART_ROOM / 2.0, rect.center().y),
         vec2(HEART_ROOM - 6.0, HEART_ROOM - 6.0),
     );
-    let response = ui.interact(spot, Id::new("love-song"), Sense::click());
-    let loved = view.loved.playing(track);
-    let shown = if loved || response.hovered() {
+    let sense = if clickable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(spot, Id::new("love-song"), sense);
+    let loved = connected && view.loved.playing(track);
+    let shown = if !connected {
+        color.gamma_multiply(0.2)
+    } else if loved || (clickable && response.hovered()) {
         color
     } else {
         color.gamma_multiply(0.4)
     };
     let painter = ui.painter().with_clip_rect(rect);
     paint_heart(&painter, spot.center(), 12.0, shown, loved);
-    let tip = if loved {
-        "Loved on Last.fm: click to unlove"
-    } else {
-        "Love on Last.fm"
+    let tip = match (connected, loved, LOVING) {
+        (false, ..) => "Connect ListenBrainz in Settings (F10), Scrobbling, to see your loves",
+        (true, true, true) => "Loved on ListenBrainz: click to unlove",
+        (true, true, false) => "Loved on ListenBrainz",
+        (true, false, true) => "Love on ListenBrainz",
+        (true, false, false) => "Not loved on ListenBrainz",
     };
-    if response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(tip)
-        .clicked()
-    {
-        actions.push(LastFmAction::SetLoved {
+    let response = response.on_hover_text(tip);
+    if clickable && response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        actions.push(LovedAction::SetLoved {
             artist: track.main_artist.clone(),
             title: track.title.clone(),
             loved: !loved,

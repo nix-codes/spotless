@@ -85,12 +85,23 @@ impl Paths {
         self.config.join("listenbrainz-queue.json")
     }
 
-    /// The songs loved on Last.fm, as last read.
+    /// The songs loved on Last.fm, as last read before Last.fm's loves
+    /// needed Pro; deleted.
     pub fn lastfm_loved(&self) -> PathBuf {
         self.config.join("lastfm-loved.json")
     }
 
-    /// Songs loved on Last.fm, found on Spotify.
+    /// The songs loved on ListenBrainz, as last read.
+    pub fn listenbrainz_loved(&self) -> PathBuf {
+        self.config.join("listenbrainz-loved.json")
+    }
+
+    /// Songs loved, found on Spotify by name.
+    pub fn loved_found(&self) -> PathBuf {
+        self.config.join("loved-found.json")
+    }
+
+    /// Songs loved on Last.fm, found on Spotify; deleted.
     pub fn lastfm_found(&self) -> PathBuf {
         self.config.join("lastfm-found.json")
     }

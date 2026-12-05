@@ -1,13 +1,15 @@
 //! The rows' right-click menu, shared with the Spotify tab, and what it
 //! does to the selection.
 
+use std::collections::HashSet;
+
 use egui::{RichText, Ui};
 
 use super::selection::{Selection, remove, select_after, selected};
-use crate::action::{Actions, Desktop, LastFmAction, PlaylistsAction};
-use crate::ui::View;
+use crate::action::{Actions, Desktop, LovedAction, PlaylistsAction};
 use crate::ui::widgets::share_menu;
-use spotless_core::lastfm::{LastFmStatus, Loved};
+use crate::ui::{LOVING, View};
+use spotless_core::listenbrainz::{ListenBrainzStatus, Loved, name_key, title_key};
 use spotless_core::model::{Playlist, PlaylistId, TrackRef};
 
 /// What a row's right-click menu asked for, done to the selection.
@@ -19,7 +21,7 @@ pub(crate) enum Choice {
     CopyToSpotify,
     Move(Option<PlaylistId>),
     ToggleMarks,
-    /// Loves the songs on Last.fm, or unloves them with false.
+    /// Loves the songs on ListenBrainz, or unloves them with false.
     Love(bool),
     /// Copies the songs' Spotify links.
     Share,
@@ -59,7 +61,7 @@ pub(super) fn item(ui: &mut Ui, name: &str, enabled: bool) -> egui::Response {
 }
 
 /// The right-click menu of the selected rows: Copy to, Move to, Play next
-/// for a playlist's own rows, Love on Last.fm, Share and Remove.
+/// for a playlist's own rows, Love on ListenBrainz, Share and Remove.
 pub(crate) fn row_menu(response: &egui::Response, view: &View, menu: Menu) -> Option<Choice> {
     let mut chosen = None;
     let targets = |ui: &mut Ui,
@@ -116,9 +118,9 @@ pub(crate) fn row_menu(response: &egui::Response, view: &View, menu: Menu) -> Op
         }
         if let Some(loved) = menu.loved {
             let label = if loved {
-                "Unlove on Last.fm"
+                "Unlove on ListenBrainz"
             } else {
-                "Love on Last.fm"
+                "Love on ListenBrainz"
             };
             if item(ui, label, true).clicked() {
                 chosen = Some(Choice::Love(!loved));
@@ -201,30 +203,35 @@ pub(super) fn selected_tracks<'a>(
         .map(|entry| &entry.track)
 }
 
-/// For the row menu while Last.fm is connected: whether the songs are all
-/// loved there. Only worked out while the menu is `open`.
+/// For the row menu while songs can be loved ([`LOVING`], ListenBrainz
+/// connected): whether the songs are all loved there. Only worked out
+/// while the menu is `open`.
 pub(crate) fn all_loved<'a>(
     view: &View,
     open: bool,
     mut tracks: impl Iterator<Item = &'a TrackRef>,
 ) -> Option<bool> {
-    let connected = matches!(view.lastfm.status, LastFmStatus::Connected { .. });
-    connected.then(|| open && tracks.all(|track| view.loved.track(track)))
+    let connected = matches!(
+        view.listenbrainz.status,
+        ListenBrainzStatus::Connected { .. }
+    );
+    (LOVING && connected).then(|| open && tracks.all(|track| view.loved.track(track)))
 }
 
-/// Loves the songs on Last.fm, or unloves them: those not so already, each
-/// song once.
+/// Loves the songs on ListenBrainz, or unloves them: those not so
+/// already, each song once.
 pub(crate) fn love<'a>(
     loved: &Loved,
     tracks: impl Iterator<Item = &'a TrackRef>,
     love: bool,
     actions: &mut Actions,
 ) {
-    let mut sent = Loved::default();
+    let mut sent = HashSet::new();
     for track in tracks {
         let artist = track.artists.first().map_or("", |a| a.name.as_str());
-        if loved.track(track) != love && sent.set(artist, &track.title, true) {
-            actions.push(LastFmAction::SetLoved {
+        let song = (name_key(artist), title_key(&track.title));
+        if loved.track(track) != love && sent.insert(song) {
+            actions.push(LovedAction::SetLoved {
                 artist: artist.into(),
                 title: track.title.clone(),
                 loved: love,

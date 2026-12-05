@@ -7,6 +7,7 @@ use crate::backend::{Command, Event};
 use crate::backend::{Emit, SearchState};
 use crate::browser::Browser;
 use crate::lastfm;
+use crate::listenbrainz::{self, LovedSong};
 use crate::spotify::{catalog, code};
 use crate::spotify::webapi::WebApi;
 use std::sync::Arc;
@@ -149,20 +150,40 @@ impl Worker {
                 });
             }
             Command::FindSongs { id, songs } => {
-                let Some(web) = self.web.clone() else {
-                    let result = Err("Search isn't set up.".into());
-                    return (self.emit)(Event::SongsFound { id, result });
-                };
+                let session = self.session.clone();
+                let web = self.web.clone();
                 let found = Arc::clone(&self.found);
                 let approval = Arc::clone(&self.search_approval);
                 let browser = Arc::clone(&self.browser);
                 let emit = Arc::clone(&self.emit);
                 tokio::spawn(async move {
-                    let result = match approve_search(&web, &approval, &browser, &emit).await {
-                        Ok(()) => lastfm::found::find(&web, &found, &songs)
-                            .await
-                            .map_err(|e| format!("{e:#}")),
-                        Err(error) => Err(error),
+                    let mut tracks = match &session {
+                        Some(session) => listenbrainz::found::by_spotify_id(session, &songs).await,
+                        None => vec![None; songs.len()],
+                    };
+                    // The rest by name.
+                    let (missing, rest): (Vec<usize>, Vec<LovedSong>) = songs
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, _)| tracks[*at].is_none())
+                        .map(|(at, song)| (at, song.clone()))
+                        .unzip();
+                    let result = match web {
+                        _ if rest.is_empty() => Ok(tracks),
+                        Some(web) => match approve_search(&web, &approval, &browser, &emit).await {
+                            Ok(()) => listenbrainz::found::find(&web, &found, &rest)
+                                .await
+                                .map(|more| {
+                                    for (at, track) in missing.into_iter().zip(more) {
+                                        tracks[at] = track;
+                                    }
+                                    tracks
+                                })
+                                .map_err(|e| format!("{e:#}")),
+                            Err(error) => Err(error),
+                        },
+                        None if tracks.iter().any(Option::is_some) => Ok(tracks),
+                        None => Err("Search isn't set up.".into()),
                     };
                     emit(Event::SongsFound { id, result });
                 });

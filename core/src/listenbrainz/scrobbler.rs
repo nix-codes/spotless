@@ -1,15 +1,17 @@
 //! The ListenBrainz scrobbler: a task of its own that follows the player,
 //! keeps the token, and sends listens, keeping them on disk until
-//! ListenBrainz takes them.
+//! ListenBrainz takes them. It also reads the songs loved, and the Spotify
+//! songs they are.
 
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::api;
-use super::{ListenBrainzState, ListenBrainzStatus};
+use super::{ListenBrainzState, ListenBrainzStatus, Loved, LovedSong};
 use crate::paths::Paths;
 use crate::scrobbling::Delivery;
 use crate::scrobbling::Failure;
@@ -17,9 +19,20 @@ use crate::scrobbling::listen::Heard;
 use crate::scrobbling::outbox::{News, Outbox};
 use crate::store::save_private;
 
+/// How often the newest loved songs are read, catching those loved
+/// elsewhere.
+const LOVED_CHECK: Duration = Duration::from_secs(5 * 60);
+/// How often all of them are, catching those no longer loved.
+const LOVED_ALL: Duration = Duration::from_secs(60 * 60);
+/// Loved songs read at once: all of them a page at a time, or the newest.
+const LOVED_PAGE: usize = 1000;
+const LOVED_NEWEST: usize = 50;
+
 /// What the scrobbler tells the interface.
 pub enum Report {
     State(ListenBrainzState),
+    /// The songs loved, whenever they change; none while not connected.
+    Loved(Loved),
     Error(String),
     /// What became of the newest listen, by its timestamp.
     Delivered(u64, Delivery),
@@ -59,8 +72,14 @@ impl Scrobbler {
 /// Must be called on the tokio runtime.
 pub fn start(paths: &Paths, notify: Notify) -> Scrobbler {
     let (sender, receiver) = unbounded_channel();
+    let saved = Saved::load(paths);
+    let loved = SavedLoved::load(paths, &saved.user);
     let task = Task {
-        saved: Saved::load(paths),
+        loved_user: saved.user.clone(),
+        loved: loved.songs,
+        spotify: loved.spotify,
+        loved_read: None,
+        saved,
         outbox: Outbox::load(paths.listenbrainz_queue()),
         paths: paths.clone(),
         checking: false,
@@ -101,9 +120,39 @@ impl Saved {
     }
 }
 
+/// `listenbrainz-loved.json`: the songs `user` loved, as last read, and
+/// the Spotify songs each recording asked about is.
+#[derive(Default, Serialize, Deserialize)]
+struct SavedLoved {
+    /// Whose they are.
+    user: String,
+    songs: Loved,
+    /// By MBID; none for a recording ListenBrainz doesn't link to Spotify.
+    #[serde(default)]
+    spotify: HashMap<String, Vec<String>>,
+}
+
+impl SavedLoved {
+    /// The songs `user` loved; none if they were someone else's.
+    fn load(paths: &Paths, user: &str) -> Self {
+        std::fs::read(paths.listenbrainz_loved())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<SavedLoved>(&bytes).ok())
+            .filter(|saved| !user.is_empty() && saved.user == user)
+            .unwrap_or_default()
+    }
+}
+
 struct Task {
     paths: Paths,
     saved: Saved,
+    /// Whose `loved` and `spotify` are.
+    loved_user: String,
+    loved: Loved,
+    /// The Spotify IDs of the recordings asked about, by MBID.
+    spotify: HashMap<String, Vec<String>>,
+    /// When all the loved songs were last read.
+    loved_read: Option<Instant>,
     /// Listens ListenBrainz hasn't taken yet.
     outbox: Outbox,
     checking: bool,
@@ -114,7 +163,11 @@ struct Task {
 impl Task {
     async fn run(mut self, mut receiver: UnboundedReceiver<Message>) {
         self.report_state();
+        self.report_loved();
         self.flush().await;
+        // Its first tick, at once, reads them all.
+        let mut loved_checks = tokio::time::interval(LOVED_CHECK);
+        loved_checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             let retry = self.outbox.retry_at();
             let message = tokio::select! {
@@ -122,6 +175,10 @@ impl Task {
                     Some(message) => message,
                     None => return,
                 },
+                _ = loved_checks.tick() => {
+                    self.check_loved().await;
+                    continue;
+                }
                 _ = async {
                     match retry {
                         Some(at) => tokio::time::sleep_until(at.into()).await,
@@ -164,11 +221,19 @@ impl Task {
         self.checking = false;
         match result {
             Ok(user) => {
+                if user != self.loved_user {
+                    self.loved = Loved::default();
+                    self.spotify.clear();
+                    self.loved_user.clone_from(&user);
+                }
                 self.saved.user = user;
                 self.saved.save(&self.paths);
                 self.report_state();
+                self.report_loved();
                 self.outbox.now();
                 self.flush().await;
+                self.loved_read = None;
+                self.check_loved().await;
             }
             Err(failure) => {
                 self.report_state();
@@ -239,12 +304,128 @@ impl Task {
         }
     }
 
-    /// Stops scrobbling, keeping the token and the queue.
+    /// Stops scrobbling, keeping the token and the queue. The hearts go
+    /// out; the loves are kept for connecting again.
     fn sign_out(&mut self) {
         self.saved.user.clear();
         self.saved.save(&self.paths);
         self.outbox.now();
+        self.loved_read = None;
         self.report_state();
+        self.report_loved();
+    }
+
+    /// Reads the newest loved songs, or all of them once in a while.
+    async fn check_loved(&mut self) {
+        if !self.saved.connected() {
+            return;
+        }
+        let all = self
+            .loved_read
+            .is_none_or(|read| read.elapsed() >= LOVED_ALL);
+        let result = if all {
+            self.read_loved().await
+        } else {
+            let user = &self.saved.user;
+            api::loved_page(&self.http, &self.saved.token, user, 0, LOVED_NEWEST)
+                .await
+                .map(|(songs, _)| songs)
+        };
+        let songs = match result {
+            Ok(songs) => songs,
+            Err(failure) => return log::info!("ListenBrainz loved songs: {failure}"),
+        };
+        if all {
+            self.loved_read = Some(Instant::now());
+        }
+        let asked = self.spotify.len();
+        let songs = self.with_spotify_ids(songs).await;
+        let loved = if all {
+            Loved::from(songs)
+        } else {
+            let mut loved = self.loved.clone();
+            loved.add(songs);
+            loved
+        };
+        if loved != self.loved || self.spotify.len() != asked {
+            self.loved = loved;
+            self.save_loved();
+            self.report_loved();
+        }
+    }
+
+    /// All the songs loved, a page at a time.
+    async fn read_loved(&self) -> Result<Vec<LovedSong>, Failure> {
+        let mut loved = Vec::new();
+        let mut offset = 0;
+        loop {
+            let (songs, total) = api::loved_page(
+                &self.http,
+                &self.saved.token,
+                &self.saved.user,
+                offset,
+                LOVED_PAGE,
+            )
+            .await?;
+            offset += LOVED_PAGE;
+            let last = songs.is_empty() || offset >= total;
+            loved.extend(songs);
+            if last {
+                return Ok(loved);
+            }
+        }
+    }
+
+    /// The songs with the Spotify songs their recordings are, asking
+    /// ListenBrainz only about recordings not asked about yet. Those it
+    /// can't be asked about now are asked about the next time.
+    async fn with_spotify_ids(&mut self, mut songs: Vec<LovedSong>) -> Vec<LovedSong> {
+        let mut new: Vec<String> = songs
+            .iter()
+            .filter_map(|song| song.mbid.clone())
+            .filter(|mbid| !self.spotify.contains_key(mbid))
+            .collect();
+        new.sort();
+        new.dedup();
+        for batch in new.chunks(api::SPOTIFY_BATCH) {
+            match api::spotify_ids(&self.http, batch).await {
+                Ok(ids) => self.spotify.extend(ids),
+                Err(failure) => {
+                    log::info!("ListenBrainz Spotify IDs: {failure}");
+                    break;
+                }
+            }
+        }
+        for song in &mut songs {
+            if let Some(ids) = song.mbid.as_ref().and_then(|mbid| self.spotify.get(mbid)) {
+                song.spotify_ids.clone_from(ids);
+            }
+        }
+        songs
+    }
+
+    fn save_loved(&self) {
+        let saved = SavedLoved {
+            user: self.loved_user.clone(),
+            songs: self.loved.clone(),
+            spotify: self.spotify.clone(),
+        };
+        let result = serde_json::to_vec(&saved)
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| save_private(&self.paths.listenbrainz_loved(), &bytes));
+        if let Err(error) = result {
+            log::error!("unable to save the ListenBrainz loved songs: {error:#}");
+        }
+    }
+
+    /// The songs loved while connected; none otherwise.
+    fn report_loved(&self) {
+        let loved = if self.saved.connected() {
+            self.loved.clone()
+        } else {
+            Loved::default()
+        };
+        (self.notify)(Report::Loved(loved));
     }
 
     fn tell(&self, news: News) {

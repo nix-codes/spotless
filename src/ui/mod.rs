@@ -80,8 +80,8 @@ pub struct View<'a> {
     pub listenbrainz: &'a spotless_core::listenbrainz::ListenBrainzState,
     /// The SCROBBLED lamp.
     pub scrobble: &'a spotless_core::scrobbling::Lamp,
-    /// The songs loved on Last.fm, for their hearts.
-    pub loved: &'a spotless_core::lastfm::Loved,
+    /// The songs loved on ListenBrainz, for their hearts.
+    pub loved: &'a spotless_core::listenbrainz::Loved,
     /// The personal app search signs in with.
     pub web_client_id: Option<&'a str>,
     pub settings: &'a Settings,
@@ -189,6 +189,10 @@ impl Fit {
         }
     }
 }
+
+/// Loving and unloving songs from Spotless: off until it sends loves to
+/// ListenBrainz. Till then the hearts only show the loves.
+const LOVING: bool = false;
 
 const TITLE_HEIGHT: f32 = 20.0;
 const TITLE: &str = "S P O T L E S S";

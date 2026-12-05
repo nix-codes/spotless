@@ -67,7 +67,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Alt+V", "Show / hide the deck"),
             ("F3", "Browse: search (Ctrl+F there)"),
             ("F4", "Browse: your Spotify playlists"),
-            ("F5", "Browse: songs loved on Last.fm"),
+            ("F5", "Browse: songs loved on ListenBrainz"),
             (
                 "Ctrl+V",
                 "Open a pasted Spotify link or Code, or a MEGA folder's link",
@@ -148,7 +148,7 @@ pub fn global(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) 
     // Browse's tabs, even from a field: they take the keyboard to theirs.
     // F3, and Ctrl+F in Browse: SEARCH, in its field (Ctrl+F in a playlist
     // finds in it); F4: YOUR SPOTIFY, in the field
-    // that finds a playlist; F5: LAST.FM, while it's there. In Browse,
+    // that finds a playlist; F5: LOVED, while it's there. In Browse,
     // Ctrl+PgDn and PgUp: the next and previous tab.
     let mut find_here = false;
     ui.input_mut(|i| {
@@ -169,8 +169,8 @@ pub fn global(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) 
         if take(i, Modifiers::NONE, Key::F4) {
             show(BrowseTab::Spotify);
         }
-        if browse_view::lastfm_shown(view) && take(i, Modifiers::NONE, Key::F5) {
-            show(BrowseTab::LastFm);
+        if browse_view::loved_shown(view) && take(i, Modifiers::NONE, Key::F5) {
+            show(BrowseTab::Loved);
         }
         if view.browse.open {
             let step = held(i, TABS, Key::PageDown) as isize - held(i, TABS, Key::PageUp) as isize;

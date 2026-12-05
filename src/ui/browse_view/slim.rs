@@ -8,7 +8,7 @@ use egui::{
 };
 
 use super::{Area, CatalogDrag, Nav, PAGE_ROWS, spans};
-use crate::action::{Action, Actions, BrowseAction, LastFmAction, PlaybackAction, PlaylistsAction};
+use crate::action::{Action, Actions, BrowseAction, LovedAction, PlaybackAction, PlaylistsAction};
 use crate::ui::View;
 use crate::ui::scrollbar::Scrollbar;
 use crate::ui::theme;
@@ -388,7 +388,7 @@ fn drop(ui: &Ui, over: bool, index: usize, actions: &mut Actions) {
         CatalogDrag::Album { uri, .. } => {
             Action::Browse(BrowseAction::DropAlbum(uri.clone(), index))
         }
-        CatalogDrag::Loved(songs) => Action::LastFm(LastFmAction::DropLoved(songs.clone(), index)),
+        CatalogDrag::Loved(songs) => Action::Loved(LovedAction::DropLoved(songs.clone(), index)),
     });
 }
 

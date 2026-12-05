@@ -6,7 +6,7 @@
 //! This file hands each action and each of the backend's events to the
 //! part of the controller it belongs to, a file each (an action's kind
 //! names its part): `playback`, `playlists`, `browse`, `spotify_lists`,
-//! `lastfm`, `listenbrainz`, `scrobbling`, `spotify_tab`, `sync`, `view`
+//! `lastfm`, `listenbrainz`, `loved`, `scrobbling`, `spotify_tab`, `sync`, `view`
 //! and `settings`; `persist` saves.
 //!
 //! What only a desktop has (the window, the tray, media keys, skins and
@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 mod browse;
 mod lastfm;
 mod listenbrainz;
+mod loved;
 mod persist;
 mod playback;
 mod playlists;
@@ -38,8 +39,8 @@ use crate::backend::{Backend, Command, Event, SearchState, SessionState, Start};
 use crate::browse::{Browse, Loadable};
 use crate::browser::{self, Browser};
 use crate::images::Cover;
-use crate::lastfm::{LastFmState, Loved, LovedSong};
-use crate::listenbrainz::ListenBrainzState;
+use crate::lastfm::LastFmState;
+use crate::listenbrainz::{ListenBrainzState, Loved, LovedSong};
 use crate::scrobbling::Lamp;
 use crate::model::catalog::Place;
 use crate::model::{Playback, Playlist, PlaylistId, TrackRef};
@@ -49,7 +50,7 @@ use crate::playback::link::AudioLink;
 use crate::playback::transport::Transport;
 use crate::spotify::session::AudioCache;
 use crate::store::{self, Settings};
-use lastfm::FoundFor;
+use loved::FoundFor;
 
 pub struct Controller {
     paths: Paths,
@@ -65,7 +66,7 @@ pub struct Controller {
     /// Albums whose songs go to the end of a playlist together, in order,
     /// once every one is read.
     pending_batches: Vec<(Vec<String>, PlaylistId)>,
-    /// Songs loved on Last.fm being found on Spotify, by the ID they were
+    /// Loved songs being found on Spotify, by the ID they were
     /// asked for with, and where they go once found.
     finding: Vec<(u64, Vec<LovedSong>, FoundFor)>,
     /// The ID the last were asked for with.
@@ -401,6 +402,7 @@ impl Controller {
             Action::Settings(action) => self.apply_settings(action),
             Action::LastFm(action) => self.apply_lastfm(action),
             Action::ListenBrainz(action) => self.apply_listenbrainz(action),
+            Action::Loved(action) => self.apply_loved(action),
             Action::Playback(action) => self.apply_playback(action),
             Action::Playlists(action) => self.apply_playlists(action),
             Action::Sync(action) => self.apply_sync(action),

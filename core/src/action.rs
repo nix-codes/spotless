@@ -4,7 +4,7 @@
 //! skins, covers).
 
 use crate::backend::Store;
-use crate::lastfm::LovedSong;
+use crate::listenbrainz::LovedSong;
 use crate::model::catalog::{ReleaseTab, SpotifyTarget};
 use crate::model::{ArtistRef, EntryId, Order, PlaylistId, TrackRef};
 
@@ -13,6 +13,7 @@ pub enum Action {
     Settings(SettingsAction),
     LastFm(LastFmAction),
     ListenBrainz(ListenBrainzAction),
+    Loved(LovedAction),
     Playback(PlaybackAction),
     Playlists(PlaylistsAction),
     Sync(SyncAction),
@@ -46,26 +47,31 @@ pub enum SettingsAction {
     SetOutput(Option<String>),
 }
 
-/// Last.fm: connecting, and the songs loved there.
+/// Last.fm: connecting, to scrobble.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LastFmAction {
     /// Saves this Last.fm API account (key, shared secret) and approves it
     /// in the browser.
     ConnectLastFm(String, String),
     DisconnectLastFm,
-    /// Loves a song on Last.fm, by its first artist and title, or doesn't
-    /// any more.
+}
+
+/// The songs loved on ListenBrainz: the hearts and Browse's LOVED tab.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LovedAction {
+    /// Loves a song, by its first artist and title, or doesn't any more.
+    /// Not there yet: it only says so.
     SetLoved {
         artist: String,
         title: String,
         loved: bool,
     },
-    /// Finds songs loved on Last.fm on Spotify and appends them to the
-    /// target playlist.
+    /// Finds loved songs on Spotify and appends them to the target
+    /// playlist.
     AddLoved(Vec<LovedSong>),
     /// The same, dropped on the slim column, before the row at this index.
     DropLoved(Vec<LovedSong>, usize),
-    /// Finds a song loved on Last.fm on Spotify and plays it as PlayNow.
+    /// Finds a loved song on Spotify and plays it as PlayNow.
     PlayLoved(LovedSong),
 }
 
@@ -317,6 +323,12 @@ impl From<LastFmAction> for Action {
 impl From<ListenBrainzAction> for Action {
     fn from(action: ListenBrainzAction) -> Self {
         Self::ListenBrainz(action)
+    }
+}
+
+impl From<LovedAction> for Action {
+    fn from(action: LovedAction) -> Self {
+        Self::Loved(action)
     }
 }
 

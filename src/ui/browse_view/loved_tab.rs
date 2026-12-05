@@ -1,8 +1,9 @@
-//! Browse's LAST.FM tab, while Last.fm and search are connected: the
-//! songs loved on Last.fm, by artist, title or when. They are selected as
-//! in a tab (click, Ctrl, Shift, Ctrl+A) and played, or, with [`ADDING`],
-//! added or dragged to the slim column; Spotless finds them on Spotify
-//! first, by artist and title, and says which it couldn't.
+//! Browse's LOVED tab, while search is set up: the songs loved on
+//! ListenBrainz, by artist, title or when, or how to connect it. They are
+//! selected as in a tab (click, Ctrl, Shift, Ctrl+A) and played, or, with
+//! [`ADDING`], added or dragged to the slim column; Spotless finds them on
+//! Spotify first, by the Spotify IDs ListenBrainz gives or else by artist
+//! and title, and says which it couldn't.
 
 use std::collections::BTreeSet;
 
@@ -10,16 +11,16 @@ use egui::{Align2, Id, Key, Rect, RichText, ScrollArea, Ui, pos2, vec2};
 
 use super::spotify::extend;
 use super::{Act, Area, CatalogDrag, Nav, TRACK_HEIGHT, body, mono, note, row, spans};
-use crate::action::{Actions, LastFmAction};
+use crate::action::{Actions, LovedAction};
 use crate::ui::scrollbar;
 use crate::ui::widgets::small_button;
-use crate::ui::{View, theme};
-use spotless_core::lastfm::name_key;
-use spotless_core::lastfm::{LastFmStatus, LovedSong};
+use crate::ui::{LOVING, View, theme};
+use spotless_core::listenbrainz::{ListenBrainzStatus, LovedSong, name_key};
 
-/// Adding loved songs to a playlist. Off while too many aren't found on
-/// Spotify, their names there being spelt otherwise.
-const ADDING: bool = false;
+/// Adding loved songs to a playlist. Off while too many weren't found on
+/// Spotify by name, spelt otherwise there; on again now most are found by
+/// their Spotify IDs.
+const ADDING: bool = true;
 
 /// How the songs are sorted.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -39,11 +40,11 @@ pub(super) fn draw(ui: &mut Ui, view: &View, nav: &mut Nav, actions: &mut Action
     }
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Loved on Last.fm")
+            RichText::new("Loved on ListenBrainz")
                 .size(18.0)
                 .color(palette.current),
         );
-        if let LastFmStatus::Connected { user } = &view.lastfm.status {
+        if let ListenBrainzStatus::Connected { user } = &view.listenbrainz.status {
             ui.label(
                 RichText::new(format!("AS {}", user.to_uppercase()))
                     .monospace()
@@ -53,6 +54,16 @@ pub(super) fn draw(ui: &mut Ui, view: &View, nav: &mut Nav, actions: &mut Action
         }
     });
     ui.add_space(6.0);
+    if !matches!(
+        view.listenbrainz.status,
+        ListenBrainzStatus::Connected { .. }
+    ) {
+        return note(
+            ui,
+            view,
+            "Connect ListenBrainz in Settings (F10), Scrobbling, to see the songs you love there.",
+        );
+    }
     let mut songs: Vec<&LovedSong> = view.loved.songs().iter().collect();
     match nav.loved_order {
         Order::Artist => {}
@@ -103,9 +114,7 @@ pub(super) fn draw(ui: &mut Ui, view: &View, nav: &mut Nav, actions: &mut Action
             .on_hover_text(hint)
             .clicked()
         {
-            actions.push(LastFmAction::AddLoved(
-                chosen.into_iter().cloned().collect(),
-            ));
+            actions.push(LovedAction::AddLoved(chosen.into_iter().cloned().collect()));
         }
         ui.add_space(8.0);
         let count = match (songs.len(), nav.marked.len()) {
@@ -146,12 +155,12 @@ pub(super) fn draw(ui: &mut Ui, view: &View, nav: &mut Nav, actions: &mut Action
         return note(
             ui,
             view,
-            "No loved songs yet: love some with the heart by the song playing.",
+            "No loved songs yet: love some on listenbrainz.org.",
         );
     }
     nav.drawn = 0;
-    let id = Id::new("lastfm-loved-scrollbar");
-    let area = ScrollArea::vertical().id_salt("lastfm-loved");
+    let id = Id::new("loved-scrollbar");
+    let area = ScrollArea::vertical().id_salt("loved");
     scrollbar::show(ui, view, id, area, |area, ui| {
         area.show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
@@ -245,11 +254,11 @@ fn loved_song(
         response.dnd_set_drag_payload(CatalogDrag::Loved(these(nav)));
     }
     if row.button {
-        actions.push(LastFmAction::AddLoved(vec![song.clone()]));
+        actions.push(LovedAction::AddLoved(vec![song.clone()]));
     } else if ADDING && matches!(row.act, Some(Act::Add)) {
-        actions.push(LastFmAction::AddLoved(these(nav)));
+        actions.push(LovedAction::AddLoved(these(nav)));
     } else if response.double_clicked() || matches!(row.act, Some(Act::Open)) {
-        actions.push(LastFmAction::PlayLoved(song.clone()));
+        actions.push(LovedAction::PlayLoved(song.clone()));
     }
     let target = view
         .library
@@ -261,14 +270,14 @@ fn loved_song(
             ui.add(egui::Button::new(label).frame_when_inactive(false))
         };
         if ADDING && item(ui, &format!("Add to {target}")).clicked() {
-            actions.push(LastFmAction::AddLoved(these(nav)));
+            actions.push(LovedAction::AddLoved(these(nav)));
         }
         if item(ui, "Play now").clicked() {
-            actions.push(LastFmAction::PlayLoved(song.clone()));
+            actions.push(LovedAction::PlayLoved(song.clone()));
         }
-        if item(ui, "Unlove on Last.fm").clicked() {
+        if LOVING && item(ui, "Unlove on ListenBrainz").clicked() {
             for song in these(nav) {
-                actions.push(LastFmAction::SetLoved {
+                actions.push(LovedAction::SetLoved {
                     artist: song.artist,
                     title: song.title,
                     loved: false,

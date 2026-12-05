@@ -1,16 +1,23 @@
-//! ListenBrainz's API: checking the user's token, and sending what plays.
+//! ListenBrainz's API: checking the user's token, sending what plays, and
+//! reading the songs loved.
 //!
 //! Every call carries the user token from their ListenBrainz settings
 //! page; there is no app key or secret.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::loved::LovedSong;
 use crate::scrobbling::Failure;
 use crate::scrobbling::listen::{Scrobble, Song};
 
 const API_URL: &str = "https://api.listenbrainz.org/1";
+/// ListenBrainz's experimental endpoints, Spotify IDs among them.
+const LABS_URL: &str = "https://labs.api.listenbrainz.org";
+/// Recordings asked about at once for their Spotify IDs; tested with 500.
+pub const SPOTIFY_BATCH: usize = 200;
 /// Listens sent in one call; ListenBrainz takes up to 1000.
 pub const BATCH: usize = 100;
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -96,6 +103,114 @@ fn metadata(song: &Song) -> Value {
         metadata["release_name"] = song.album.clone().into();
     }
     metadata
+}
+
+/// Up to `count` of the songs `user` loved, newest first, from the
+/// `offset`th; and how many they are in all.
+pub async fn loved_page(
+    http: &reqwest::Client,
+    token: &str,
+    user: &str,
+    offset: usize,
+    count: usize,
+) -> Result<(Vec<LovedSong>, usize), Failure> {
+    let mut url = reqwest::Url::parse(API_URL).expect("a URL");
+    url.path_segments_mut()
+        .expect("a base")
+        .extend(["feedback", "user", user, "get-feedback"]);
+    let body = answer(
+        http.get(url)
+            .header("Authorization", format!("Token {token}"))
+            .query(&[
+                ("score", "1".to_string()),
+                ("metadata", "true".into()),
+                ("offset", offset.to_string()),
+                ("count", count.to_string()),
+            ]),
+    )
+    .await?;
+    Ok(loved_songs(&body))
+}
+
+/// The songs in a `get-feedback` answer, and how many there are in all.
+/// One ListenBrainz has no names for is left out.
+fn loved_songs(body: &Value) -> (Vec<LovedSong>, usize) {
+    let songs = body["feedback"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|love| {
+            let metadata = &love["track_metadata"];
+            let named = |value: &Value| {
+                value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(String::from)
+            };
+            // The first credited artist, as Spotless sends; the whole
+            // credit ("A feat. B") if MusicBrainz doesn't say.
+            let artist = named(&metadata["mbid_mapping"]["artists"][0]["artist_credit_name"])
+                .or_else(|| named(&metadata["artist_name"]))?;
+            Some(LovedSong {
+                artist,
+                title: named(&metadata["track_name"])?,
+                date: love["created"].as_u64().unwrap_or(0),
+                mbid: named(&love["recording_mbid"]),
+                spotify_ids: Vec::new(),
+            })
+        })
+        .collect();
+    let total = body["total_count"]
+        .as_u64()
+        .and_then(|total| usize::try_from(total).ok())
+        .unwrap_or(0);
+    (songs, total)
+}
+
+/// The Spotify songs each of up to [`SPOTIFY_BATCH`] recordings is, by
+/// its MBID: none for one ListenBrainz doesn't link to Spotify.
+pub async fn spotify_ids(
+    http: &reqwest::Client,
+    mbids: &[String],
+) -> Result<HashMap<String, Vec<String>>, Failure> {
+    let mbids = &mbids[..mbids.len().min(SPOTIFY_BATCH)];
+    let asked: Vec<Value> = mbids
+        .iter()
+        .map(|mbid| json!({ "recording_mbid": mbid }))
+        .collect();
+    let body = answer(
+        http.post(format!("{LABS_URL}/spotify-id-from-mbid/json"))
+            .json(&asked),
+    )
+    .await?;
+    let mut ids: HashMap<String, Vec<String>> =
+        mbids.iter().map(|mbid| (mbid.clone(), Vec::new())).collect();
+    for (mbid, found) in spotify_answer(&body) {
+        if let Some(kept) = ids.get_mut(&mbid) {
+            kept.extend(found);
+        }
+    }
+    Ok(ids)
+}
+
+/// The Spotify IDs in a `spotify-id-from-mbid` answer, by MBID.
+fn spotify_answer(body: &Value) -> Vec<(String, Vec<String>)> {
+    body.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|recording| {
+            let mbid = recording["recording_mbid"].as_str()?.to_owned();
+            let ids = recording["spotify_track_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect();
+            Some((mbid, ids))
+        })
+        .collect()
 }
 
 async fn submit(http: &reqwest::Client, token: &str, payload: &Value) -> Result<(), Failure> {
@@ -198,6 +313,54 @@ mod tests {
         let more = listens_payload(&many);
         assert_eq!(more["listen_type"], "import");
         assert_eq!(more["payload"].as_array().unwrap().len(), BATCH);
+    }
+
+    #[test]
+    fn loves_come_with_their_first_artist_and_recording() {
+        let body = json!({
+            "total_count": 1280,
+            "feedback": [
+                {"created": 10, "recording_mbid": null, "track_metadata": {
+                    "artist_name": "Romanes", "track_name": "Fantasmas"}},
+                {"created": 20, "recording_mbid": "m1", "track_metadata": {
+                    "artist_name": "ShockOne feat. Reija Lee", "track_name": "Home",
+                    "mbid_mapping": {"artists": [
+                        {"artist_credit_name": "ShockOne", "join_phrase": " feat. "},
+                        {"artist_credit_name": "Reija Lee", "join_phrase": ""}]}}},
+                {"created": 30, "recording_mbid": "m2", "track_metadata": null},
+                {"created": 40, "track_metadata": {"artist_name": " ", "track_name": "X"}}
+            ]
+        });
+        let (songs, total) = loved_songs(&body);
+        assert_eq!(total, 1280);
+        let found: Vec<_> = songs
+            .iter()
+            .map(|s| (s.artist.as_str(), s.title.as_str(), s.date, s.mbid.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Romanes", "Fantasmas", 10, None),
+                ("ShockOne", "Home", 20, Some("m1")),
+            ]
+        );
+        assert_eq!(loved_songs(&json!({})), (Vec::new(), 0));
+    }
+
+    #[test]
+    fn spotify_ids_come_by_recording() {
+        let body = json!([
+            {"recording_mbid": "a", "spotify_track_ids": ["1", "2"]},
+            {"recording_mbid": "b", "spotify_track_ids": []},
+            {"spotify_track_ids": ["3"]}
+        ]);
+        assert_eq!(
+            spotify_answer(&body),
+            [
+                ("a".to_string(), vec!["1".to_string(), "2".into()]),
+                ("b".into(), Vec::new()),
+            ]
+        );
     }
 
     #[test]

@@ -765,7 +765,7 @@ mod tests {
         let covers = HashMap::new();
         let lastfm = LastFmState::default();
         let listenbrainz = spotless_core::listenbrainz::ListenBrainzState::default();
-        let loved = spotless_core::lastfm::Loved::default();
+        let loved = spotless_core::listenbrainz::Loved::default();
         let outputs = Loadable::Loading;
         let spotify_list = Playlist::new(PlaylistId::SPOTIFY, "Spotify");
         let queue = SpotifyQueue::default();

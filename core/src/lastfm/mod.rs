@@ -1,4 +1,6 @@
-//! Scrobbling to Last.fm, straight from Spotless.
+//! Scrobbling to Last.fm, straight from Spotless. Since 2026-12-01 Last.fm
+//! takes only scrobbles from API accounts without Pro, so that is all
+//! Spotless sends it; the hearts are ListenBrainz's loves.
 //!
 //! Spotify's own Last.fm link only hears of plays through Spotify Connect,
 //! and Spotless stays out of Connect so it never takes over the account's
@@ -13,18 +15,14 @@
 //!
 //! The sign-in is kept in a private `lastfm.json`; listens Last.fm hasn't
 //! taken yet wait in `lastfm-queue.json` and are sent when it can be
-//! reached again. The songs loved there are kept in `lastfm-loved.json`,
-//! read again in full now and then and their newest more often.
+//! reached again.
 
 internal! {
     mod api;
-    mod found;
-    mod loved;
 }
 mod scrobbler;
 
 pub use api::is_key;
-pub use loved::{Loved, LovedSong, name_key};
 pub(crate) use scrobbler::{Report, Scrobbler, start};
 
 /// Where Last.fm stands, as Settings shows it.

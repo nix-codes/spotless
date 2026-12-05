@@ -7,7 +7,8 @@ use std::time::Instant;
 use super::SyncStatus;
 use crate::backend::{SearchState, SessionState, Storage};
 use crate::browse::{Browse, Loadable};
-use crate::lastfm::{LastFmState, Loved};
+use crate::lastfm::LastFmState;
+use crate::listenbrainz::Loved;
 use crate::listenbrainz::ListenBrainzState;
 use crate::scrobbling::Lamp;
 use crate::model::{EntryId, Snapshot, Library, Playlist, PlaylistId, TrackRef};
@@ -48,7 +49,8 @@ pub struct State {
     /// The SCROBBLED lamp: how the song playing stands with the
     /// scrobbling services.
     pub scrobble: Lamp,
-    /// The songs loved on Last.fm, for their hearts.
+    /// The songs loved on ListenBrainz, for their hearts; none while it
+    /// isn't connected.
     pub loved: Loved,
     /// What the caches hold, once measured.
     pub storage: Option<Storage>,

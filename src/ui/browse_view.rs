@@ -31,14 +31,14 @@ use super::widgets::{
 use super::{Inputs, View};
 use crate::action::{Actions, BrowseAction};
 use spotless_core::browse::{BrowseTab, Page};
-use spotless_core::lastfm;
+use spotless_core::listenbrainz;
 use spotless_core::model::{EntryId, TrackRef};
 
 mod album;
 mod artist;
 mod code;
 mod keyboard;
-mod lastfm_tab;
+mod loved_tab;
 mod mega;
 mod playlist;
 mod search;
@@ -124,8 +124,8 @@ pub struct Nav {
     focus_filter: bool,
     /// Its caret was at the end last frame: → leaves it for the songs.
     filter_at_end: bool,
-    /// How the LAST.FM tab's songs are sorted.
-    loved_order: lastfm_tab::Order,
+    /// How the LOVED tab's songs are sorted.
+    loved_order: loved_tab::Order,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -145,21 +145,20 @@ fn areas(tab: BrowseTab) -> &'static [Area] {
     match tab {
         BrowseTab::Search => &[Area::Search, Area::Results, Area::Slim],
         BrowseTab::Spotify => &[Area::Lists, Area::Results, Area::Slim],
-        BrowseTab::LastFm => &[Area::Results, Area::Slim],
+        BrowseTab::Loved => &[Area::Results, Area::Slim],
     }
 }
 
-/// LAST.FM is there while Last.fm is connected and search set up, which
-/// finds its songs on Spotify.
-pub(super) fn lastfm_shown(view: &View) -> bool {
-    let connected = matches!(view.lastfm.status, lastfm::LastFmStatus::Connected { .. });
-    connected && searchable(view)
+/// LOVED is there while search is set up, which finds its songs on
+/// Spotify; without ListenBrainz connected it says how to connect it.
+pub(super) fn loved_shown(view: &View) -> bool {
+    searchable(view)
 }
 
-/// The tab Browse shows: SEARCH in place of LAST.FM while it isn't there.
+/// The tab Browse shows: SEARCH in place of LOVED while it isn't there.
 fn shown(view: &View) -> BrowseTab {
     match view.browse.shown {
-        BrowseTab::LastFm if !lastfm_shown(view) => BrowseTab::Search,
+        BrowseTab::Loved if !loved_shown(view) => BrowseTab::Search,
         tab => tab,
     }
 }
@@ -180,8 +179,8 @@ enum CatalogDrag {
         uri: String,
         title: String,
     },
-    /// Songs loved on Last.fm, to find on Spotify.
-    Loved(Vec<lastfm::LovedSong>),
+    /// Songs loved, to find on Spotify.
+    Loved(Vec<listenbrainz::LovedSong>),
 }
 
 impl CatalogDrag {
@@ -212,7 +211,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, view: &View, inputs: &mut Inputs, actions: 
     let searching = tab == BrowseTab::Search;
     let page_key = match &view.browse.spotify_open {
         _ if searching => page_id(page),
-        _ if tab == BrowseTab::LastFm => "lastfm-tab".into(),
+        _ if tab == BrowseTab::Loved => "loved-tab".into(),
         Some(uri) => format!("spotify-tab:{uri}"),
         None => "spotify-tab".into(),
     };
@@ -251,7 +250,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, view: &View, inputs: &mut Inputs, actions: 
     // An area of the other tab: this one's like it.
     nav.area = match (nav.area, tab) {
         (Area::Search, BrowseTab::Spotify) => Area::Lists,
-        (Area::Search | Area::Lists, BrowseTab::LastFm) => Area::Results,
+        (Area::Search | Area::Lists, BrowseTab::Loved) => Area::Results,
         (Area::Lists, BrowseTab::Search) => Area::Results,
         (area, _) => area,
     };
@@ -271,7 +270,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, view: &View, inputs: &mut Inputs, actions: 
         ui.add_space(PAD);
         match tab {
             BrowseTab::Spotify => return spotify::draw(ui, view, inputs, actions),
-            BrowseTab::LastFm => return lastfm_tab::draw(ui, view, &mut inputs.nav, actions),
+            BrowseTab::Loved => return loved_tab::draw(ui, view, &mut inputs.nav, actions),
             BrowseTab::Search => {}
         }
         search_bar(ui, view, inputs, actions);
@@ -329,7 +328,7 @@ pub(super) fn focus_tab(tab: BrowseTab, inputs: &mut Inputs) {
     match tab {
         BrowseTab::Search => inputs.focus_search = true,
         BrowseTab::Spotify => focus_spotify(&mut inputs.nav),
-        BrowseTab::LastFm => inputs.nav.area = Area::Results,
+        BrowseTab::Loved => inputs.nav.area = Area::Results,
     }
 }
 
@@ -337,8 +336,8 @@ pub(super) fn focus_tab(tab: BrowseTab, inputs: &mut Inputs) {
 /// first and back.
 pub(super) fn step_tab(view: &View, step: isize) -> BrowseTab {
     let mut tabs = vec![BrowseTab::Search, BrowseTab::Spotify];
-    if lastfm_shown(view) {
-        tabs.push(BrowseTab::LastFm);
+    if loved_shown(view) {
+        tabs.push(BrowseTab::Loved);
     }
     let at = tabs.iter().position(|&tab| tab == shown(view)).unwrap_or(0);
     tabs[(at as isize + step).rem_euclid(tabs.len() as isize) as usize]
@@ -368,10 +367,10 @@ fn tabs(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
     let palette = view.palette;
     let shown = shown(view);
     let mut shown_rect = None;
-    let lastfm_tab = lastfm_shown(view).then_some((
-        BrowseTab::LastFm,
-        "LAST.FM",
-        "Songs you loved on Last.fm (F5)",
+    let loved_tab = loved_shown(view).then_some((
+        BrowseTab::Loved,
+        "LOVED",
+        "Songs you loved on ListenBrainz (F5)",
     ));
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
@@ -384,7 +383,7 @@ fn tabs(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
             ),
         ]
         .into_iter()
-        .chain(lastfm_tab)
+        .chain(loved_tab)
         {
             let font = FontId::monospace(11.0);
             let width = ui
@@ -407,7 +406,7 @@ fn tabs(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
             let tag = match tab {
                 BrowseTab::Search => "F3",
                 BrowseTab::Spotify => "F4",
-                BrowseTab::LastFm => "F5",
+                BrowseTab::Loved => "F5",
             };
             if response
                 .on_hover_text(keys::shown(key))
@@ -417,7 +416,7 @@ fn tabs(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
             {
                 actions.push(BrowseAction::ShowBrowseTab(tab));
                 inputs.nav.area = match tab {
-                    BrowseTab::Search | BrowseTab::LastFm => Area::Results,
+                    BrowseTab::Search | BrowseTab::Loved => Area::Results,
                     BrowseTab::Spotify => Area::Lists,
                 };
             }

@@ -1,7 +1,8 @@
 //! What the screens show, read off the controller's state as plain records.
 
 use spotless_core::browse::{self as core_browse, Find, Loadable, Page};
-use spotless_core::lastfm::{self, LastFmStatus, LovedSong as CoreLovedSong};
+use spotless_core::lastfm::{self, LastFmStatus};
+use spotless_core::listenbrainz::LovedSong as CoreLovedSong;
 use spotless_core::model::catalog::{self, ReleaseGroup as CoreGroup, ReleaseTab as CoreTab};
 use spotless_core::model::{
     AlbumRef, ArtistRef, Playlist, PlaylistId, Source as CoreSource, TrackRef,
@@ -830,7 +831,7 @@ impl From<BrowseTab> for core_browse::BrowseTab {
         match tab {
             BrowseTab::Search => Self::Search,
             BrowseTab::Spotify => Self::Spotify,
-            BrowseTab::LastFm => Self::LastFm,
+            BrowseTab::LastFm => Self::Loved,
         }
     }
 }
@@ -860,6 +861,8 @@ impl From<LovedSong> for CoreLovedSong {
             artist: song.artist,
             title: song.title,
             date: song.date,
+            mbid: None,
+            spotify_ids: Vec::new(),
         }
     }
 }
@@ -1175,8 +1178,8 @@ pub(crate) fn browse(state: &State) -> BrowseView {
             core_browse::BrowseTab::Search => BrowseTab::Search,
             core_browse::BrowseTab::Spotify => BrowseTab::Spotify,
             // SEARCH in its place while it isn't there.
-            core_browse::BrowseTab::LastFm if loved.is_some() => BrowseTab::LastFm,
-            core_browse::BrowseTab::LastFm => BrowseTab::Search,
+            core_browse::BrowseTab::Loved if loved.is_some() => BrowseTab::LastFm,
+            core_browse::BrowseTab::Loved => BrowseTab::Search,
         },
         page,
         can_go_back: browse.can_go_back(),
