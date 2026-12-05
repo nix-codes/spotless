@@ -2,13 +2,14 @@
 
 use spotless_core::browse::{self as core_browse, Find, Loadable, Page};
 use spotless_core::lastfm::{self, LastFmStatus};
-use spotless_core::listenbrainz::LovedSong as CoreLovedSong;
+use spotless_core::listenbrainz::{ListenBrainzStatus, LovedSong as CoreLovedSong};
 use spotless_core::model::catalog::{self, ReleaseGroup as CoreGroup, ReleaseTab as CoreTab};
 use spotless_core::model::{
     AlbumRef, ArtistRef, Playlist, PlaylistId, Source as CoreSource, TrackRef,
 };
 use spotless_core::model::{Order, from_source};
 use spotless_core::playback;
+use spotless_core::scrobbling::{self, Light};
 use spotless_core::session::{SearchState as CoreSearchState, SessionState};
 use spotless_core::settings::AUDIO_CACHE_SIZES;
 use spotless_core::settings::Phosphor;
@@ -177,6 +178,8 @@ pub struct Player {
     /// While Last.fm is connected and a song is shown, not loading:
     /// whether it's loved there, for the display's heart.
     pub loved: Option<bool>,
+    /// The SCROBBLED lamp, while a song is playing or paused.
+    pub scrobble: Option<Scrobble>,
     /// The sound comes from this phone: a song is loaded, and it's not
     /// the Spotify tab's queue playing on another device. A song shown
     /// paused with nothing loaded (as after a restart) isn't.
@@ -217,11 +220,69 @@ pub(crate) fn player(state: &State) -> Player {
             .as_ref()
             .filter(|_| lastfm_connected(state) && snapshot.status != playback::Status::Loading)
             .map(|track| state.loved.playing(track)),
+        scrobble: scrobble(state),
         here: state.waiting().is_none()
             && (!state.spotify_playing()
                 || state.spotify_starting.is_some()
                 || state.spotify.as_ref().is_some_and(|queue| queue.here)),
     }
+}
+
+/// The SCROBBLED lamp: how the song playing stands with the scrobbling
+/// services.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Scrobble {
+    pub light: ScrobbleLight,
+    /// How long ago the first service answered, while it's news: the lamp
+    /// blinks three times from then.
+    pub answered_ms_ago: Option<u64>,
+    /// What a tap on the lamp tells: how long until the song counts, or
+    /// what each service made of it.
+    pub tip: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ScrobbleLight {
+    /// No scrobbling service is connected.
+    Unset,
+    /// Not scrobbled (yet).
+    Dim,
+    /// Every service that answered took it.
+    Lit,
+    /// A service is keeping it to send later, or refused it.
+    Trouble,
+}
+
+/// Long enough ago, an answer is no longer news to blink at.
+const ANSWER_NEWS: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn scrobble(state: &State) -> Option<Scrobble> {
+    let lamp = &state.scrobble;
+    if !lamp.shown() {
+        return None;
+    }
+    let services = scrobbling::connected(&state.lastfm, &state.listenbrainz);
+    if services.is_empty() {
+        return Some(Scrobble {
+            light: ScrobbleLight::Unset,
+            answered_ms_ago: None,
+            tip: "Not scrobbling: connect Last.fm or ListenBrainz in Settings, Scrobbling.".into(),
+        });
+    }
+    let now = std::time::Instant::now();
+    Some(Scrobble {
+        light: match lamp.light() {
+            Light::Dim => ScrobbleLight::Dim,
+            Light::Lit => ScrobbleLight::Lit,
+            Light::Trouble => ScrobbleLight::Trouble,
+        },
+        answered_ms_ago: lamp
+            .answered
+            .map(|answered| now.saturating_duration_since(answered))
+            .filter(|ago| *ago < ANSWER_NEWS)
+            .map(|ago| ago.as_millis() as u64),
+        tip: lamp.tip(&services, now),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -1247,6 +1308,16 @@ pub enum LastFm {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum ListenBrainz {
+    Off,
+    /// Asking ListenBrainz whose the token is.
+    Checking,
+    Connected {
+        user: String,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct SettingsView {
     pub search: SearchState,
@@ -1267,6 +1338,9 @@ pub struct SettingsView {
     /// The Last.fm API account, as last saved (empty: none).
     pub lastfm_key: String,
     pub lastfm_secret: String,
+    pub listenbrainz: ListenBrainz,
+    /// The ListenBrainz user token, as last saved (empty: none).
+    pub listenbrainz_token: String,
     /// The colour of the lists and the display, by its key.
     pub phosphor: String,
     /// The Spotify tab can be used (Settings).
@@ -1389,6 +1463,14 @@ pub(crate) fn settings(state: &State) -> SettingsView {
         },
         lastfm_key: state.lastfm.api_key.clone(),
         lastfm_secret: state.lastfm.secret.clone(),
+        listenbrainz: match &state.listenbrainz.status {
+            ListenBrainzStatus::Off => ListenBrainz::Off,
+            ListenBrainzStatus::Checking => ListenBrainz::Checking,
+            ListenBrainzStatus::Connected { user } => {
+                ListenBrainz::Connected { user: user.clone() }
+            }
+        },
+        listenbrainz_token: state.listenbrainz.token.clone(),
         phosphor: settings.phosphor.key().into(),
         spotify_tab_enabled: settings.spotify_tab_enabled,
         spotify_tab_offered: spotless_core::settings::SPOTIFY_TAB,

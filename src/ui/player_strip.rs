@@ -18,11 +18,10 @@ use super::{Inputs, View, theme};
 use crate::action::{
     Action, Actions, BrowseAction, LovedAction, PlaybackAction, PlaylistsAction, ViewAction,
 };
-use spotless_core::lastfm::LastFmStatus;
 use spotless_core::listenbrainz::{ListenBrainzStatus, Lovable};
 use spotless_core::model::{EntryId, PlaylistId};
 use spotless_core::playback::{Status, TrackInfo};
-use spotless_core::scrobbling::{Delivery, Light, Progress, Service};
+use spotless_core::scrobbling::{self, Light};
 use spotless_core::settings::Phosphor;
 
 pub const HEIGHT: f32 = 122.0;
@@ -428,17 +427,7 @@ const LAMP_BLINKS: u32 = 3;
 /// saying how to set it up, while no scrobbling service is connected.
 pub(super) fn scrobble_lamp(ui: &Ui, view: &View) -> Option<(Color32, String)> {
     let lamp = view.scrobble;
-    let services: Vec<Service> = [
-        matches!(view.lastfm.status, LastFmStatus::Connected { .. }).then_some(Service::LastFm),
-        matches!(
-            view.listenbrainz.status,
-            ListenBrainzStatus::Connected { .. }
-        )
-        .then_some(Service::ListenBrainz),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let services = scrobbling::connected(view.lastfm, view.listenbrainz);
     if !lamp.shown() {
         return None;
     }
@@ -466,7 +455,7 @@ pub(super) fn scrobble_lamp(ui: &Ui, view: &View) -> Option<(Color32, String)> {
         })
     });
     let colour = if blinking == Some(true) { dim } else { colour };
-    Some((colour, lamp_tip(view, &services, now)))
+    Some((colour, lamp.tip(&services, now)))
 }
 
 /// Amber, unless the display already is.
@@ -476,34 +465,6 @@ fn trouble_colour(phosphor: Phosphor) -> Color32 {
     } else {
         Color32::from_rgb(0xff, 0xb0, 0x00)
     }
-}
-
-fn lamp_tip(view: &View, services: &[Service], now: Instant) -> String {
-    let lamp = view.scrobble;
-    if lamp.deliveries.is_empty() {
-        return match lamp.progress(now) {
-            Some(Progress::TooShort) => "Too short to scrobble (30 s or less)".into(),
-            Some(Progress::Left(left)) if !left.is_zero() => {
-                let s = left.as_secs() + u64::from(left.subsec_nanos() > 0);
-                format!("Scrobbles after {}:{:02} more listening", s / 60, s % 60)
-            }
-            _ => "Scrobbling…".into(),
-        };
-    }
-    let mut tip = String::from("Scrobbled");
-    for service in services {
-        let name = service.name();
-        let known = lamp.deliveries.iter().find(|(s, _)| s == service);
-        tip.push_str(&match known.map(|(_, delivery)| delivery) {
-            Some(Delivery::Sent) => format!("\n{name}: sent"),
-            Some(Delivery::Waiting(why)) => {
-                format!("\n{name}: waiting, sent once it can be\n    {why}")
-            }
-            Some(Delivery::Refused(why)) => format!("\n{name}: refused\n    {why}"),
-            None => format!("\n{name}: sending…"),
-        });
-    }
-    tip
 }
 
 /// The song's length, or blank, at its width, while stopped.

@@ -98,6 +98,36 @@ impl Lamp {
         }
     }
 
+    /// What the lamp says of the listen to the `services` connected (at
+    /// least one), at `now`: how long until it counts, or what each
+    /// service made of it.
+    pub fn tip(&self, services: &[Service], now: Instant) -> String {
+        if self.deliveries.is_empty() {
+            return match self.progress(now) {
+                Some(Progress::TooShort) => "Too short to scrobble (30 s or less)".into(),
+                Some(Progress::Left(left)) if !left.is_zero() => {
+                    let s = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+                    format!("Scrobbles after {}:{:02} more listening", s / 60, s % 60)
+                }
+                _ => "Scrobbling…".into(),
+            };
+        }
+        let mut tip = String::from("Scrobbled");
+        for service in services {
+            let name = service.name();
+            let known = self.deliveries.iter().find(|(s, _)| s == service);
+            tip.push_str(&match known.map(|(_, delivery)| delivery) {
+                Some(Delivery::Sent) => format!("\n{name}: sent"),
+                Some(Delivery::Waiting(why)) => {
+                    format!("\n{name}: waiting, sent once it can be\n    {why}")
+                }
+                Some(Delivery::Refused(why)) => format!("\n{name}: refused\n    {why}"),
+                None => format!("\n{name}: sending…"),
+            });
+        }
+        tip
+    }
+
     /// The backend says how the listen in progress stands.
     pub(crate) fn listening(&mut self, listening: Option<Listening>, now: Instant) {
         let serial = |l: &Option<Listening>| l.as_ref().map(|l| l.serial);

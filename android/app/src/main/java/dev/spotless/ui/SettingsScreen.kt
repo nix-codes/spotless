@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,17 +53,20 @@ import androidx.compose.ui.unit.sp
 import dev.spotless.Core
 import dev.spotless.core.Action
 import dev.spotless.core.LastFm
+import dev.spotless.core.ListenBrainz
+import dev.spotless.core.isListenbrainzToken
 import dev.spotless.core.SearchState
 import dev.spotless.core.Session
 import dev.spotless.core.Store
 
 private const val DASHBOARD = "https://developer.spotify.com/dashboard"
 private const val LASTFM_CREATE = "https://www.last.fm/api/account/create"
+private const val LISTENBRAINZ_SETTINGS = "https://listenbrainz.org/settings/"
 private const val REPOSITORY = "https://github.com/nix-codes/spotless"
 /** The redirect a personal app registers (core/src/spotify/webapi.rs). */
 private const val REDIRECT_URI = "http://127.0.0.1:8989/login"
 
-/** The account, search's app, Last.fm, levelling, the caches and the version. */
+/** The account, search's app, scrobbling, levelling, the caches and the version. */
 @Composable
 fun SettingsScreen(core: Core, close: () -> Unit) {
     LaunchedEffect(Unit) { core.apply(Action.MeasureStorage) }
@@ -84,7 +88,7 @@ fun SettingsScreen(core: Core, close: () -> Unit) {
             Column(Modifier.weight(1f).verticalScroll(scroll).padding(horizontal = 8.dp)) {
                 Account(core, close)
                 Search(core)
-                LastFmSection(core)
+                Scrobbling(core)
                 Playback(core)
                 Display(core)
                 Storage(core)
@@ -145,8 +149,18 @@ private fun Search(core: Core) {
     }
 }
 
+/** Last.fm and ListenBrainz, each scrobbling on its own; hearts are ListenBrainz's. */
 @Composable
-private fun LastFmSection(core: Core) {
+private fun Scrobbling(core: Core) {
+    Section("SCROBBLING") {
+        LastFmPart(core)
+        Spacer(Modifier.height(12.dp))
+        ListenBrainzPart(core)
+    }
+}
+
+@Composable
+private fun LastFmPart(core: Core) {
     val settings = core.settings
     val lastfm = settings.lastfm
     val (status, connected) = when (lastfm) {
@@ -161,34 +175,72 @@ private fun LastFmSection(core: Core) {
     val changed = k != settings.lastfmKey || s != settings.lastfmSecret
     val ready = valid && lastfm != LastFm.SigningIn && (changed || !connected)
     val connect = { if (ready) core.apply(Action.ConnectLastFm(k, s)) }
-    Section("LAST.FM") {
-        Item("Scrobbling") { Value(status, connected) }
-        Note("Spotless scrobbles the songs you play through a Last.fm API account of your own.")
-        Field(key, { key = it }, "API key", next = true)
-        Field(secret, { secret = it }, "Shared secret", hidden = true, onDone = connect)
-        Item("") {
-            if (connected && !changed) {
-                TextButton("DISCONNECT", { core.apply(Action.DisconnectLastFm) })
-            } else {
-                TextButton("CONNECT", connect, enabled = ready)
-            }
+    Item("Last.fm") { Value(status, connected) }
+    Note("Spotless scrobbles the songs you play through a Last.fm API account of your own.")
+    Field(key, { key = it }, "API key", next = true)
+    Field(secret, { secret = it }, "Shared secret", hidden = true, onDone = connect)
+    Item("") {
+        if (connected && !changed) {
+            TextButton("DISCONNECT", { core.apply(Action.DisconnectLastFm) })
+        } else {
+            TextButton("CONNECT", connect, enabled = ready)
         }
-        if ((k.isNotEmpty() || s.isNotEmpty()) && !valid) {
-            Note("Both are 32 letters and digits, on your API account's page.")
-        } else if (connected && changed) {
-            Note("CONNECT to scrobble through this account instead.")
-        }
-        Steps(
-            "1." to { Link("Create an API account at last.fm/api/account/create", LASTFM_CREATE) },
-            "2." to { Note("Any application name will do. Leave the callback URL empty.", inset = false) },
-            "3." to {
-                Note(
-                    "Paste its API key and shared secret above, then CONNECT and allow Spotless in your browser.",
-                    inset = false,
-                )
-            },
-        )
     }
+    if ((k.isNotEmpty() || s.isNotEmpty()) && !valid) {
+        Note("Both are 32 letters and digits, on your API account's page.")
+    } else if (connected && changed) {
+        Note("CONNECT to scrobble through this account instead.")
+    } else if (connected) {
+        Note("Listens Last.fm can't take at once are kept and sent later.")
+    }
+    Steps(
+        "1." to { Link("Create an API account at last.fm/api/account/create", LASTFM_CREATE) },
+        "2." to { Note("Any application name will do. Leave the callback URL empty.", inset = false) },
+        "3." to {
+            Note(
+                "Paste its API key and shared secret above, then CONNECT and allow Spotless in your browser.",
+                inset = false,
+            )
+        },
+    )
+}
+
+@Composable
+private fun ListenBrainzPart(core: Core) {
+    val settings = core.settings
+    val listenbrainz = settings.listenbrainz
+    val (status, connected) = when (listenbrainz) {
+        ListenBrainz.Off -> "NOT CONNECTED" to false
+        ListenBrainz.Checking -> "CHECKING THE TOKEN" to false
+        is ListenBrainz.Connected -> "CONNECTED AS ${listenbrainz.user.uppercase()}" to true
+    }
+    var typed by remember(settings.listenbrainzToken) { mutableStateOf(settings.listenbrainzToken) }
+    val token = typed.trim()
+    val valid = isListenbrainzToken(token)
+    val changed = token != settings.listenbrainzToken
+    val ready = valid && listenbrainz != ListenBrainz.Checking && (changed || !connected)
+    val connect = { if (ready) core.apply(Action.ConnectListenBrainz(token)) }
+    Item("ListenBrainz") { Value(status, connected) }
+    Note("Spotless scrobbles the songs you play to ListenBrainz: free, and run by a non-profit. Hearts are your ListenBrainz loves.")
+    Field(typed, { typed = it }, "User token", hidden = true, onDone = connect)
+    Item("") {
+        if (connected && !changed) {
+            TextButton("DISCONNECT", { core.apply(Action.DisconnectListenBrainz) })
+        } else {
+            TextButton("CONNECT", connect, enabled = ready)
+        }
+    }
+    if (token.isNotEmpty() && !valid) {
+        Note("A token is 36 letters, digits and dashes, on your ListenBrainz settings page.")
+    } else if (connected && changed) {
+        Note("CONNECT to scrobble as this token's user instead.")
+    } else if (connected) {
+        Note("Listens ListenBrainz can't take at once are kept and sent later.")
+    }
+    Steps(
+        "1." to { Link("Sign in at listenbrainz.org/settings", LISTENBRAINZ_SETTINGS) },
+        "2." to { Note("With a MusicBrainz account (free). Copy your user token, paste it above, then CONNECT.", inset = false) },
+    )
 }
 
 @Composable

@@ -215,7 +215,7 @@ fun PlaylistsScreen(core: Core, openSettings: () -> Unit) {
         if (selecting) {
             Box(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 14.dp)) { MiniPlayer(core) }
         } else {
-            PlayerPanel(core)
+            PlayerPanel(core, openSettings)
         }
     }
 }

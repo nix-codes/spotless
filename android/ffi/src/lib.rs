@@ -82,6 +82,13 @@ pub fn code_in_frame(width: u32, height: u32, greys: Vec<u8>) -> Option<u64> {
     })
 }
 
+/// A ListenBrainz user token, as its settings page shows it: 36 letters,
+/// digits and dashes.
+#[uniffi::export]
+pub fn is_listenbrainz_token(text: String) -> bool {
+    spotless_core::listenbrainz::is_token(&text)
+}
+
 /// The made-up artist a demo's Browse has ready (`spotless_core::demo`).
 #[uniffi::export]
 pub fn demo_artist() -> view::Artist {
@@ -300,6 +307,11 @@ pub enum Action {
         secret: String,
     },
     DisconnectLastFm,
+    /// Saves this ListenBrainz user token, once ListenBrainz says whose it is.
+    ConnectListenBrainz {
+        token: String,
+    },
+    DisconnectListenBrainz,
     /// Loves a song on ListenBrainz, by its first artist and title, or
     /// doesn't any more. Known by its names alone, it's found by
     /// ListenBrainz's lookup, not by its ISRC.
@@ -569,8 +581,9 @@ pub enum Action {
 impl From<Action> for spotless_core::action::Action {
     fn from(action: Action) -> Self {
         use spotless_core::action::{
-            BrowseAction, LastFmAction, LovedAction, PlaybackAction, PlaylistsAction,
-            SettingsAction, SpotifyListsAction, SpotifyTabAction, SyncAction, ViewAction,
+            BrowseAction, LastFmAction, ListenBrainzAction, LovedAction, PlaybackAction,
+            PlaylistsAction, SettingsAction, SpotifyListsAction, SpotifyTabAction, SyncAction,
+            ViewAction,
         };
         match action {
             Action::SignIn => SettingsAction::SignIn.into(),
@@ -587,6 +600,10 @@ impl From<Action> for spotless_core::action::Action {
                 LastFmAction::ConnectLastFm(api_key, secret).into()
             }
             Action::DisconnectLastFm => LastFmAction::DisconnectLastFm.into(),
+            Action::ConnectListenBrainz { token } => {
+                ListenBrainzAction::ConnectListenBrainz(token).into()
+            }
+            Action::DisconnectListenBrainz => ListenBrainzAction::DisconnectListenBrainz.into(),
             Action::SetLoved {
                 artist,
                 title,
@@ -782,10 +799,9 @@ mod tests {
                 // Not in the app yet.
                 LovedAction::DropLoved(..) | LovedAction::UnloveLoved(..) => false,
             },
-            // Not in the app yet.
             Core::ListenBrainz(action) => match action {
                 ListenBrainzAction::ConnectListenBrainz(..)
-                | ListenBrainzAction::DisconnectListenBrainz => false,
+                | ListenBrainzAction::DisconnectListenBrainz => true,
             },
             Core::Playback(action) => match action {
                 PlaybackAction::Play

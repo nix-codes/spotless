@@ -39,6 +39,12 @@ import dev.spotless.core.Action
 import dev.spotless.core.Player
 import dev.spotless.core.Session
 import dev.spotless.core.Status
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.window.Popup
+import dev.spotless.core.ScrobbleLight
 import kotlinx.coroutines.delay
 
 /** The display's title line: the song, or what the player is doing. */
@@ -120,7 +126,7 @@ private fun Modifier.showsSong(core: Core) = clickable(
 
 /** The player under the playlists: display, seek bar, transport, SHUF and REP. */
 @Composable
-fun PlayerPanel(core: Core) {
+fun PlayerPanel(core: Core, openSettings: () -> Unit) {
     val player = core.player
     val ready = core.session is Session.Ready
     Column(
@@ -142,7 +148,12 @@ fun PlayerPanel(core: Core) {
                     Line(info, mono(13.sp, Classic.dim))
                 }
             }
-            Heart(core)
+            if (player.loved != null || player.scrobble != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Heart(core)
+                    Lamp(core, openSettings)
+                }
+            }
         }
         SeekBar(player) { core.apply(Action.Seek(it)) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -203,6 +214,76 @@ private fun Heart(core: Core) {
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(24.dp).drawBehind { glyph(if (loved) Glyph.Heart else Glyph.Unloved, if (loved) Classic.lcd else Classic.dim) })
+    }
+}
+
+/** How long each blink of the lamp, on and off, lasts when a service first has the listen: three of them. */
+private const val LAMP_BLINK_MS = 200L
+private const val LAMP_BLINKS = 3
+/** How long the lamp's popup stays when it's tapped. */
+private const val LAMP_TIP_MS = 6_000L
+
+/**
+ * The SCROBBLED lamp under the heart, while a song is loaded: dim until the
+ * song has been listened to long enough, lit once scrobbled (blinking three
+ * times), amber while a service keeps it to send later or refused it. A tap
+ * tells how it stands, or how to set scrobbling up.
+ */
+@Composable
+private fun Lamp(core: Core, openSettings: () -> Unit) {
+    val lamp = core.player.scrobble ?: return
+    var off by remember { mutableStateOf(false) }
+    // Blinks once, when the first service answers: whatever is left of it
+    // if the answer came while the app wasn't looking.
+    LaunchedEffect(core.player.track?.uri, lamp.answeredMsAgo != null) {
+        val ago = lamp.answeredMsAgo?.toLong() ?: return@LaunchedEffect
+        var phase = ago / LAMP_BLINK_MS
+        delay(LAMP_BLINK_MS - ago % LAMP_BLINK_MS)
+        while (++phase < 2 * LAMP_BLINKS) {
+            off = phase % 2 == 1L
+            delay(LAMP_BLINK_MS)
+        }
+        off = false
+    }
+    val dim = Classic.dim.copy(alpha = 0.4f)
+    val colour = when {
+        off -> dim
+        lamp.light == ScrobbleLight.LIT -> Classic.lcd
+        lamp.light == ScrobbleLight.TROUBLE ->
+            if (core.settings.phosphor == "amber") Color(0xFFFF5A3A) else Classic.warning
+        else -> dim
+    }
+    var told by remember { mutableStateOf(false) }
+    LaunchedEffect(told) {
+        if (told) {
+            delay(LAMP_TIP_MS)
+            told = false
+        }
+    }
+    Box {
+        BasicText(
+            "SCROBBLED",
+            Modifier
+                .clickable(onClickLabel = "How the song stands with scrobbling") { told = !told }
+                .padding(vertical = 2.dp),
+            mono(9.sp, colour),
+        )
+        if (told) {
+            Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, 60), onDismissRequest = { told = false }) {
+                Column(
+                    Modifier.widthIn(max = 280.dp).background(Classic.frame).bevel().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicText(lamp.tip, style = label(12.sp, Classic.chrome, 0.02.em))
+                    if (lamp.light == ScrobbleLight.UNSET) {
+                        TextButton("SETTINGS", {
+                            told = false
+                            openSettings()
+                        })
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -11,6 +11,21 @@ mod lamp;
 
 pub use lamp::{Delivery, Lamp, Light, Progress, Service};
 
+use crate::lastfm::{LastFmState, LastFmStatus};
+use crate::listenbrainz::{ListenBrainzState, ListenBrainzStatus};
+
+/// The scrobbling services connected, which the SCROBBLED lamp speaks of.
+pub fn connected(lastfm: &LastFmState, listenbrainz: &ListenBrainzState) -> Vec<Service> {
+    [
+        matches!(lastfm.status, LastFmStatus::Connected { .. }).then_some(Service::LastFm),
+        matches!(listenbrainz.status, ListenBrainzStatus::Connected { .. })
+            .then_some(Service::ListenBrainz),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// What a failed call to a service means for what comes next.
 #[derive(Debug)]
 pub enum Failure {
