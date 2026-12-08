@@ -527,13 +527,13 @@ pub enum Action {
     UndoSpotifyRemoval,
     /// Syncs a playlist, keeping it the same on the account's other
     /// devices, or stops: its Spotify playlist is deleted, and it stays
-    /// here only (the other devices keep theirs, not synced).
+    /// here only (the other devices take it away, and say so).
     SetSync {
         playlist: u64,
         on: bool,
     },
     /// Syncs a playlist whose name the Spotless folder has already,
-    /// deleting that one first (its devices keep it, not synced).
+    /// deleting that one first (its devices take it away, and say so).
     ReplaceSynced {
         playlist: u64,
     },

@@ -752,6 +752,9 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
     var saving by remember(id) { mutableStateOf(false) }
     var help by remember(id) { mutableStateOf(false) }
     var sorting by remember(id) { mutableStateOf(false) }
+    // Stopping sync asks first, under the buttons: it takes the playlist
+    // off the other devices.
+    var unsyncing by remember(id) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     // The name typed is kept before whatever is tapped next.
     val keep = {
@@ -790,7 +793,10 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             // Pressed in, with the tab's ⇅, while it's synced.
             ChromeButton({
                 keep()
-                core.apply(Action.SetSync(id, !synced))
+                when {
+                    !synced -> core.apply(Action.SetSync(id, true))
+                    else -> unsyncing = !unsyncing
+                }
             }, Modifier.width(112.dp), on = synced, enabled = signedIn, description = if (synced) "Synced; tap to stop" else "Sync") {
                 val color = when {
                     !signedIn -> Classic.label
@@ -863,11 +869,29 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
         }?.let {
             BasicText(it, style = body(13.sp, if (tab.sync is TabSync.Failed) Classic.warning else Classic.label, FontWeight.Normal))
         }
+        if (unsyncing && synced) {
+            BasicText("Stop syncing “${tab.name}”?", style = body(15.sp, Classic.lcd, FontWeight.Normal))
+            BasicText(
+                "It stays here, on this device only, and is taken off your other devices.",
+                style = body(13.sp, Classic.label, FontWeight.Normal),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton("STOP SYNCING", {
+                    keep()
+                    unsyncing = false
+                    core.apply(Action.SetSync(id, false))
+                }, Modifier.weight(1f))
+                TextButton("CANCEL", {
+                    keep()
+                    unsyncing = false
+                }, Modifier.weight(1f))
+            }
+        }
         // Not synced: the Spotless folder has its name. Renamed, it's synced.
         if (core.tabs.syncNameTaken == id) {
             BasicText(
                 "A synced playlist called “${tab.name}” is already on Spotify. Rename this one, " +
-                    "or replace that one: your other devices keep it, no longer synced.",
+                    "or replace that one: it goes from your other devices too.",
                 style = body(13.sp, Classic.warning, FontWeight.Normal),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -927,7 +951,7 @@ private fun TabHelp(ok: () -> Unit) {
     @Composable
     fun Mark(glyph: Glyph) = Box(Modifier.size(16.dp).drawBehind { glyph(glyph, Classic.lcd) })
     Line({ Word("NAME") }, "Tap the name in the tab to rename it.")
-    Line({ Word("⇅ SYNC") }, "Keeps it the same on your other devices: its songs and where it's up to. Tap again to stop; it stays only here.")
+    Line({ Word("⇅ SYNC") }, "Keeps it the same on your other devices: its songs and where it's up to. Tap again to stop: it stays only here, and is taken off your other devices.")
     Line({ Word("EXPORT…") }, "Makes a new playlist on Spotify with its songs, once. Changing the tab later doesn't change it.")
     Line({ Word("SORT…") }, "Sorts or shuffles its songs, once. UNDO, beside the song count, puts them back until the playlist next changes.")
     Line({ Word("HEADERS") }, "Its songs under headers: where they were added from, or the artist or album of the last sort. Lit while on.")
