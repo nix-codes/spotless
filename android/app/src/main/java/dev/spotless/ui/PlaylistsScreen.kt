@@ -1195,6 +1195,7 @@ private fun Songs(core: Core, selected: List<ULong>, select: (Set<ULong>) -> Uni
             if (core.finding != null) state.scrollToItem(0)
         }
         val narrowed = core.finding?.isNotBlank() == true
+        val widest = songs.maxOfOrNull { it.number.toInt() } ?: 0
         ScrollingList(state, Modifier.fillMaxSize()) {
             songs.forEachIndexed { index, song ->
                 if (index in starts) {
@@ -1233,6 +1234,7 @@ private fun Songs(core: Core, selected: List<ULong>, select: (Set<ULong>) -> Uni
                     }
                     SongRow(
                         song.number.toInt(), song,
+                        widest = widest,
                         faded = song.asleep,
                         current = song.entry == list.cursor,
                         chosen = chosen,
@@ -1356,6 +1358,7 @@ private fun SongRow(
     hold: () -> Unit,
     handle: Modifier?,
     faded: Boolean = false,
+    widest: Int = 0,
 ) {
     val fg = when {
         current || chosen -> Classic.current
@@ -1387,10 +1390,7 @@ private fun SongRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (number != null) {
-            BasicText(
-                "$number.", Modifier.width(30.dp),
-                mono(color = if (current || chosen) Classic.current else Classic.dim).copy(textAlign = TextAlign.End),
-            )
+            SongNumber(number, widest, 30.dp, if (current || chosen) Classic.current else Classic.dim)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Line(song.track.title, body(color = fg))

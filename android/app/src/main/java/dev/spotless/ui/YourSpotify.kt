@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -254,7 +253,7 @@ private fun PlaylistSongs(core: Core, playlist: SpotifyPlaylist, songs: AlbumSon
                 itemsIndexed(tracks) { index, track ->
                     val chosen = index in selected
                     SongRow(
-                        core, track, index + 1, chosen, selecting = selected.isNotEmpty(),
+                        core, track, index + 1, tracks.size, chosen, selecting = selected.isNotEmpty(),
                         tap = {
                             when {
                                 selected.isEmpty() -> core.apply(Action.PlayNow(track))
@@ -362,6 +361,7 @@ private fun SongRow(
     core: Core,
     track: Track,
     number: Int,
+    widest: Int,
     chosen: Boolean,
     selecting: Boolean,
     tap: () -> Unit,
@@ -377,10 +377,7 @@ private fun SongRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(
-            "$number.", Modifier.width(34.dp),
-            mono(color = if (chosen) Classic.current else Classic.dim).copy(textAlign = TextAlign.End),
-        )
+        SongNumber(number, widest, 34.dp, if (chosen) Classic.current else Classic.dim)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Line(track.title, body(color = if (chosen) Classic.current else Classic.list))
             Line(

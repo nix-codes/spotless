@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.spotless.Core
@@ -118,7 +117,7 @@ fun LovedSongs(core: Core, loved: LovedSongs, modifier: Modifier) {
             itemsIndexed(songs) { index, song ->
                 val chosen = index in selected
                 SongRow(
-                    core, song, index + 1, chosen, selecting = selected.isNotEmpty(),
+                    core, song, index + 1, songs.size, chosen, selecting = selected.isNotEmpty(),
                     tap = {
                         when {
                             selected.isEmpty() -> core.apply(Action.PlayLoved(song))
@@ -182,6 +181,7 @@ private fun SongRow(
     core: Core,
     song: LovedSong,
     number: Int,
+    widest: Int,
     chosen: Boolean,
     selecting: Boolean,
     tap: () -> Unit,
@@ -197,10 +197,7 @@ private fun SongRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(
-            "$number.", Modifier.width(34.dp),
-            mono(color = if (chosen) Classic.current else Classic.dim).copy(textAlign = TextAlign.End),
-        )
+        SongNumber(number, widest, 34.dp, if (chosen) Classic.current else Classic.dim)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Line(song.title, body(color = if (chosen) Classic.current else Classic.list))
             Line(

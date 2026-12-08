@@ -47,7 +47,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -421,7 +420,7 @@ private fun LazyListScope.artist(core: Core, page: ArtistPage) {
             if (core.browse.popular) {
                 if (page.popular.isEmpty()) note("No popular song has “$find”.")
                 itemsIndexed(page.popular) { i, track ->
-                    TrackRow(core, track, page.popularRanks[i].toInt(), track.album.name)
+                    TrackRow(core, track, page.popularRanks[i].toInt(), track.album.name, page.popularRanks.maxOf { it.toInt() })
                 }
                 return
             }
@@ -499,7 +498,7 @@ private fun LazyListScope.playlist(core: Core, page: BrowsePage.Playlist) {
                     }
                 }
             }
-            itemsIndexed(list.tracks) { i, track -> TrackRow(core, track, list.numbers[i].toInt(), artists(track)) }
+            itemsIndexed(list.tracks) { i, track -> TrackRow(core, track, list.numbers[i].toInt(), artists(track), list.numbers.maxOf { it.toInt() }) }
         }
     }
 }
@@ -582,11 +581,12 @@ private fun LazyListScope.mega(core: Core, page: BrowsePage.Mega) {
             items(folder.list.size, key = { "folder-song:${folder.list[it].number}" }) { i ->
                 val song = folder.list[i]
                 val number = song.number.toInt()
+                val widest = folder.list.maxOf { it.number.toInt() }
                 val artists = song.track.artists.joinToString(", ") { it.name }.ifEmpty { null }
                 if (song.found) {
-                    TrackRow(core, song.track, number, artists)
+                    TrackRow(core, song.track, number, artists, widest)
                 } else {
-                    MissingSong(song.track, number, artists)
+                    MissingSong(song.track, number, artists, widest)
                 }
             }
         }
@@ -595,13 +595,13 @@ private fun LazyListScope.mega(core: Core, page: BrowsePage.Mega) {
 
 /** A song a folder's M3U names that isn't in the folder: dim, with nothing to play or add. */
 @Composable
-private fun MissingSong(track: Track, number: Int, artists: String?) {
+private fun MissingSong(track: Track, number: Int, artists: String?, widest: Int) {
     Row(
         Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText("$number.", Modifier.width(28.dp), mono(color = Classic.dim).copy(textAlign = TextAlign.End))
+        SongNumber(number, widest, 28.dp, Classic.dim)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Line(track.title, body(color = Classic.dim))
             Line(artists?.let { "$it · not in the folder" } ?: "Not in the folder", body(13.sp, Classic.dim, FontWeight.Normal))
@@ -734,7 +734,7 @@ private fun LazyListScope.releases(core: Core, rows: List<ReleaseRow>, withArtis
                 AlbumSongs.NotRead, AlbumSongs.Loading -> note("Reading the songs…")
                 is AlbumSongs.Failed -> note(songs.message)
                 is AlbumSongs.Ready -> itemsIndexed(songs.tracks) { i, track ->
-                    TrackRow(core, track, songs.numbers[i].toInt(), null)
+                    TrackRow(core, track, songs.numbers[i].toInt(), null, songs.numbers.maxOf { it.toInt() })
                 }
             }
         }
@@ -799,7 +799,7 @@ private fun artists(track: Track) = track.artists.joinToString(", ") { it.name }
 
 /** A song: tap plays it now, after the target's current song; hold shares it; + adds it. */
 @Composable
-private fun TrackRow(core: Core, track: Track, number: Int?, sub: String?) {
+private fun TrackRow(core: Core, track: Track, number: Int?, sub: String?, widest: Int = 0) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -812,7 +812,7 @@ private fun TrackRow(core: Core, track: Track, number: Int?, sub: String?) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (number != null) {
-            BasicText("$number.", Modifier.width(28.dp), mono(color = Classic.dim).copy(textAlign = TextAlign.End))
+            SongNumber(number, widest, 28.dp, Classic.dim)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Line(track.title, body())
