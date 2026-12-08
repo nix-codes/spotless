@@ -556,10 +556,14 @@ fn tab(
             let hint = match (synced, signed_in) {
                 (_, false) => "Sign in to sync it with your other devices",
                 (false, true) => "Keeps it the same on your other devices",
-                (true, true) => "Stops syncing: it's deleted from Spotify and stays only here",
+                (true, true) => "Keeps it only here: it's taken off your other devices",
             };
             if item(ui, label, signed_in).on_hover_text(hint).clicked() {
-                actions.push(SyncAction::SetSync(list.id, !synced));
+                if synced {
+                    inputs.unsyncing = Some(list.id);
+                } else {
+                    actions.push(SyncAction::SetSync(list.id, true));
+                }
             }
             if item(ui, "Export to Spotify…", list.count > 0)
                 .on_hover_text("Copies its songs to a new playlist on Spotify")
@@ -690,6 +694,38 @@ pub(super) fn confirm_close(ui: &Ui, view: &View, inputs: &mut Inputs, actions: 
     }
 }
 
+/// Stop syncing takes the playlist off the other devices, so it's asked
+/// first.
+pub(super) fn confirm_unsync(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
+    let Some(list) = inputs.unsyncing.and_then(|id| view.library.get(id)) else {
+        inputs.unsyncing = None;
+        return;
+    };
+    let palette = view.palette;
+    let buttons = [("STOP SYNCING", "Enter"), ("CANCEL", "Esc")];
+    let answer = dialog::show(ui, &palette, Id::new("stop-syncing"), &buttons, |ui| {
+        ui.set_max_width(340.0);
+        ui.label(
+            RichText::new(format!("Stop syncing “{}”?", list.name))
+                .size(15.0)
+                .color(palette.current),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(
+                "It stays here, on this device only, and is taken off your other devices.",
+            )
+            .color(palette.chrome),
+        );
+    });
+    if answer == Answer::Chose(0) {
+        actions.push(SyncAction::SetSync(list.id, false));
+    }
+    if answer != Answer::Waiting {
+        inputs.unsyncing = None;
+    }
+}
+
 /// A playlist wasn't synced, the Spotless folder having one by its name:
 /// RENAME opens its tab's name field (it's synced once renamed), REPLACE IT
 /// deletes that one first. Hidden while the name is typed.
@@ -720,7 +756,7 @@ pub(super) fn confirm_sync(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &
         ui.label(
             RichText::new(format!(
                 "A synced playlist called “{}” is already on Spotify. Rename this one, \
-                 or replace that one: your other devices keep it, no longer synced.",
+                 or replace that one: it goes from your other devices too.",
                 list.name
             ))
             .color(palette.chrome),

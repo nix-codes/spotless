@@ -47,9 +47,11 @@ impl Worker {
                     (self.emit)(Event::SyncCreated { list, result });
                 }
             }
-            Command::SyncFolder => {
+            Command::SyncFolder { linked } => {
                 self.on_session(move |session| async move {
-                    let result = synced::folder(&session).await.map_err(|e| format!("{e:#}"));
+                    let result = synced::folder_with_deleted(&session, &linked)
+                        .await
+                        .map_err(|e| format!("{e:#}"));
                     Event::SyncFolder(result)
                 });
             }

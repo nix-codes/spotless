@@ -71,7 +71,11 @@ pub fn draw(
     let page = ((rows.height() / ROW_HEIGHT) as usize)
         .saturating_sub(3)
         .max(1);
-    if inputs.renaming.is_none() && inputs.closing.is_none() && inputs.spotify_pick.is_none() {
+    if inputs.renaming.is_none()
+        && inputs.closing.is_none()
+        && inputs.unsyncing.is_none()
+        && inputs.spotify_pick.is_none()
+    {
         keyboard(ui, queue, selection, &mut keys, page, actions);
     }
 

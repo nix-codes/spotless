@@ -135,6 +135,8 @@ pub struct Inputs {
     pub tab_scroll: playlist_view::TabScroll,
     /// The playlist waiting for Close to be confirmed.
     pub closing: Option<PlaylistId>,
+    /// The synced playlist waiting for Stop syncing to be confirmed.
+    pub unsyncing: Option<PlaylistId>,
     /// Songs waiting for the Spotify playlist they are copied to.
     pub spotify_pick: Option<spotify_picker::Picker>,
     /// The volume to go back to after muting with M.
@@ -230,6 +232,7 @@ pub fn draw(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions
     // A newer release is announced once no other question is open; it
     // takes the keys before anything else can.
     let announcing = inputs.closing.is_none()
+        && inputs.unsyncing.is_none()
         && view.sync_name_taken.is_none()
         && inputs.renaming.is_none()
         && inputs.spotify_pick.is_none()
@@ -321,6 +324,7 @@ pub fn draw(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions
         && inputs.settings.is_none()
         && !inputs.help
         && inputs.closing.is_none()
+        && inputs.unsyncing.is_none()
         && !announcing;
     let sections = Sections {
         equaliser: view.settings.equaliser_shown,

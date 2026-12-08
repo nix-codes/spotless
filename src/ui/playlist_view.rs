@@ -38,7 +38,7 @@ mod tabs;
 
 use rows::draw_rows;
 use selection::{keyboard, move_by, remove, selected, step};
-use tabs::{confirm_close, confirm_sync, tab_bar};
+use tabs::{confirm_close, confirm_sync, confirm_unsync, tab_bar};
 
 pub(super) use menu::{Choice, Menu, all_loved, love, row_menu};
 pub(super) use rows::drag_label;
@@ -115,6 +115,7 @@ pub fn draw(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions
         .retain(|&id| list.index_of(id).is_some());
     if inputs.renaming.is_none()
         && inputs.closing.is_none()
+        && inputs.unsyncing.is_none()
         && inputs.spotify_pick.is_none()
         && view.sync_name_taken.is_none()
     {
@@ -150,6 +151,7 @@ pub fn draw(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions
     });
     confirm_close(ui, view, inputs, actions);
     confirm_sync(ui, view, inputs, actions);
+    confirm_unsync(ui, view, inputs, actions);
 }
 
 fn toolbar(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {

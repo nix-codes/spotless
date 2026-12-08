@@ -174,8 +174,10 @@ pub(crate) enum Command {
         /// making none (`Event::SyncNameTaken`).
         replace: bool,
     },
-    /// The Spotless folder's playlists; answered with `Event::SyncFolder`.
-    SyncFolder,
+    /// The Spotless folder's playlists, and which of `linked` (the
+    /// playlists synced here) Spotify says were deleted; answered with
+    /// `Event::SyncFolder`.
+    SyncFolder { linked: Vec<String> },
 }
 
 /// What the Spotify tab asks of the account's queue.
@@ -379,8 +381,8 @@ pub(crate) enum Event {
     SyncNameTaken {
         list: PlaylistId,
     },
-    /// The Spotless folder's playlists, by URI and name.
-    SyncFolder(Result<Vec<(String, String)>, String>),
+    /// The Spotless folder's playlists, and the synced ones deleted.
+    SyncFolder(Result<synced::Folder, String>),
     /// Spotify told of a change to one of the account's playlists.
     PlaylistChanged(synced::Changed),
     /// Spotify told of a change to the account's list of playlists.

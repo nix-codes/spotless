@@ -53,6 +53,10 @@ pub struct Link {
     /// written again and an older one doesn't win.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
+    /// The account whose Spotless folder it was seen in: only that
+    /// account's word that it was deleted takes it away.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub account: String,
 }
 
 /// Where a synced playlist is up to, as its description holds it.

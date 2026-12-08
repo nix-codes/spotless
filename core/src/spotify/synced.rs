@@ -373,16 +373,18 @@ pub async fn sync(session: &Session, job: Job) -> Result<Done> {
     })
 }
 
-/// The playlists in the Spotless folder, by URI and name, in order.
-pub async fn folder(session: &Session) -> Result<Vec<(String, String)>> {
+/// The playlists in the Spotless folder, by URI and name, in order; None
+/// when the account's list has no Spotless folder.
+pub async fn folder(session: &Session) -> Result<Option<Vec<(String, String)>>> {
     let root = rootlist(session).await?;
     let Some((start, end)) = find_folder(&root) else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let items = &root.contents.items;
     let metas = &root.contents.meta_items;
-    Ok((start + 1..end)
-        .filter(|&i| items[i].uri().starts_with("spotify:playlist:"))
+    Ok(Some(
+        (start + 1..end)
+            .filter(|&i| items[i].uri().starts_with("spotify:playlist:"))
         .map(|i| {
             let name = metas
                 .get(i)
@@ -390,7 +392,71 @@ pub async fn folder(session: &Session) -> Result<Vec<(String, String)>> {
                 .unwrap_or_default();
             (items[i].uri().to_string(), name.to_string())
         })
-        .collect())
+        .collect(),
+    ))
+}
+
+/// The Spotless folder as read, with the synced playlists gone from it
+/// that Spotify says were deleted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Folder {
+    /// Its playlists, by URI and name, in order.
+    pub lists: Vec<(String, String)>,
+    /// Of the playlists asked about, those not in it that Spotify says
+    /// don't exist.
+    pub deleted: Vec<String>,
+}
+
+/// How long to wait before asking again whether a playlist was deleted.
+const DELETED_AGAIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Reads the Spotless folder and, of `linked` (the synced playlists here)
+/// those not in it, which were deleted. A folder that isn't there is an
+/// error: nothing can be concluded from it.
+pub async fn folder_with_deleted(session: &Session, linked: &[String]) -> Result<Folder> {
+    let lists = folder(session)
+        .await?
+        .context("the account has no Spotless folder")?;
+    let mut deleted = Vec::new();
+    for uri in linked {
+        if lists.iter().any(|(listed, _)| listed == uri) {
+            continue;
+        }
+        match is_deleted(session, uri).await {
+            Ok(true) => deleted.push(uri.clone()),
+            Ok(false) => {}
+            Err(e) => log::warn!("unable to tell whether {uri} was deleted: {e:#}"),
+        }
+    }
+    Ok(Folder { lists, deleted })
+}
+
+/// Whether Spotify says this playlist doesn't exist: only its "404 Not
+/// Found", twice a few seconds apart, says so. Any other answer, an
+/// error too, says it may still be there.
+async fn is_deleted(session: &Session, uri: &str) -> Result<bool> {
+    let id = playlist_id(uri)?;
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(DELETED_AGAIN).await;
+        }
+        match session.spclient().get_playlist(&id).await {
+            Ok(_) => return Ok(false),
+            Err(error) if !not_found(&error) => return Ok(false),
+            Err(_) => {}
+        }
+    }
+    Ok(true)
+}
+
+/// Whether Spotify answered exactly "404 Not Found": not a redirect, nor
+/// an error before it answered.
+fn not_found(error: &librespot_core::Error) -> bool {
+    use librespot_core::http_client::HttpClientError;
+    matches!(
+        error.error.downcast_ref::<HttpClientError>(),
+        Some(HttpClientError::StatusCode(code)) if *code == hyper::StatusCode::NOT_FOUND
+    )
 }
 
 /// What [`create`] did.
@@ -420,6 +486,7 @@ pub async fn create(
 ) -> Result<Created> {
     let taken: Vec<String> = folder(session)
         .await?
+        .unwrap_or_default()
         .into_iter()
         .filter(|(_, other)| same_name(other, name))
         .map(|(uri, _)| uri)

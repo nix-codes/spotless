@@ -72,10 +72,13 @@ Spotify only allows playback in other apps for Premium accounts.
   keeps it on your Spotify, as a private playlist in a *Spotless* folder,
   so a device signing in opens it by itself. A synced tab has a ⇅ mark,
   grey while changes wait to be sent; closing it closes it on that device
-  only. *Stop syncing* (on Android, SYNC again) deletes it from Spotify
-  and keeps it on that device only; your other devices keep theirs, no
-  longer synced. *Your Spotify* in Browse lists them apart, under SYNCED,
-  to open one again (double-click, or *Open as tab*) or delete it everywhere. Where
+  only. *Stop syncing* (on Android, SYNC again) asks first, then deletes
+  it from Spotify and keeps it on that device only: your other devices
+  take it away and say so. A synced playlist deleted on Spotify goes the
+  same way. Spotless takes one away only once Spotify itself answers that
+  it was deleted, never because it can't be found or read. *Your Spotify*
+  in Browse lists them apart, under SYNCED, to open one again
+  (double-click, or *Open as tab*) or delete it everywhere. Where
   a song was added from (its header) stays on the device it was added on.
 - **Find in a playlist.** Ctrl+F (on Android, the find button beside
   CLEAR) narrows the songs shown to those with every word you type in

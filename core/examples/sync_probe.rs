@@ -27,6 +27,11 @@
 //! of 432 songs, shuffles it with every move the sync would send
 //! (`model::sync::changes`) in one change, then reverses it the same way,
 //! checking the order and that every song keeps its ID; then takes it out.
+//! `gone`: what reading a playlist answers once it's deleted. Makes a
+//! private "Spotless test", reads it, takes it out of the account's list
+//! as stopping sync does, and reads it again on a fresh session, as
+//! another device would; then reads one that never existed. Prints each
+//! answer's HTTP status.
 //! The playlist is kept for the next experiments; `clean` takes every
 //! "Spotless test" playlist out of the account's list.
 //!
@@ -38,6 +43,7 @@
 //!   cargo run -p spotless-core --features probes --example sync_probe -- folder
 //!   cargo run -p spotless-core --features probes --example sync_probe -- reorder
 //!   cargo run -p spotless-core --features probes --example sync_probe -- control spotify:playlist:…
+//!   cargo run -p spotless-core --features probes --example sync_probe -- gone
 //!   cargo run -p spotless-core --features probes --example sync_probe -- clean
 //!
 //! Sign in through the app first: this reuses its saved credential.
@@ -70,6 +76,7 @@ async fn main() -> Result<()> {
         Some("push") => push().await,
         Some("synced") => synced_side().await,
         Some("reorder") => reorder().await,
+        Some("gone") => gone().await,
         Some("folder") => {
             let s = session().await?;
             println!("{:?}", synced::folder(&s).await?);
@@ -537,6 +544,38 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+async fn gone() -> Result<()> {
+    let writer = session().await?;
+    let uri = playlists::create(&writer, NAME, true, &[]).await?;
+    println!("made {uri}");
+    answer("read while listed", &uri).await?;
+    playlists::unlist(&writer, &uri).await?;
+    println!("took it out of the list");
+    answer("read just after", &uri).await?;
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    answer("read 10 s after", &uri).await?;
+    answer("never existed", "spotify:playlist:0000000000000000000000").await
+}
+
+/// Reads `uri` on a fresh session and says what Spotify answered.
+async fn answer(what: &str, uri: &str) -> Result<()> {
+    let reader = session().await?;
+    match reader.spclient().get_playlist(&playlist_id(uri)?).await {
+        Ok(bytes) => {
+            let list = SelectedListContent::parse_from_bytes(&bytes)?;
+            println!("  {what}: ok, {:?}", list.attributes.name());
+        }
+        Err(error) => {
+            let status = error
+                .error
+                .downcast_ref::<librespot_core::http_client::HttpClientError>()
+                .map(|librespot_core::http_client::HttpClientError::StatusCode(code)| *code);
+            println!("  {what}: {:?} status {status:?} ({error})", error.kind);
+        }
+    }
+    Ok(())
+}
+
 async fn clean() -> Result<()> {
     let session = session().await?;
     for playlist in spotless_core::spotify::catalog::playlists(&session).await? {
@@ -580,7 +619,7 @@ async fn synced_side() -> Result<()> {
 
     let uri = made(synced::create(&s, NAME, &liked[..3], false).await?)?;
     println!("made {uri}");
-    let folder = synced::folder(&s).await?;
+    let folder = synced::folder(&s).await?.unwrap_or_default();
     println!("folder: {folder:?}");
     check(
         "first is in the folder",
@@ -736,7 +775,7 @@ async fn synced_side() -> Result<()> {
     check("description set", now.description == "s1:00:0:0:");
 
     let second = made(synced::create(&s, SECOND, &[], false).await?)?;
-    let folder = synced::folder(&s).await?;
+    let folder = synced::folder(&s).await?.unwrap_or_default();
     println!("folder: {folder:?}");
     check(
         "second goes last in the same folder",

@@ -8,24 +8,20 @@
 //! writes only the one stopped at), as it's paused or stopped, and as the
 //! app is left; never when it's the song written last.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::Controller;
-use crate::action::SyncAction;
+use crate::action::{PlaylistsAction, SyncAction};
 use crate::backend::{Command, SessionState};
 use crate::model::sync::{EPOCH, ItemId, Link, Position, merge};
 use crate::model::{AlbumRef, Entry, EntryId, PlaylistId, TrackRef};
 use crate::playback::engine::Status;
-use crate::spotify::synced::{Changed, Done, Job};
+use crate::spotify::synced::{Changed, Done, Folder, Job};
 
 /// While a synced playlist plays, its position is written once it has
 /// stayed the same this long.
 pub(super) const SETTLE: Duration = Duration::from_secs(10);
-
-/// A playlist made synced this recently may not be in the Spotless folder
-/// as read yet.
-const JUST_CREATED: Duration = Duration::from_secs(60);
 
 /// How a synced playlist stands, for its tab's mark.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,8 +43,6 @@ pub(super) struct Syncing {
     /// A position not written yet as it plays, and since when it's been
     /// the one.
     pub(super) moved: Option<(Position, Instant)>,
-    /// When it was made synced.
-    pub(super) created: Option<Instant>,
 }
 
 impl Controller {
@@ -346,10 +340,15 @@ impl Controller {
     }
 
     /// Signed in, or the account's list of playlists changed: reads the
-    /// Spotless folder, for playlists new to this device or gone from it,
-    /// then catches up with every synced playlist.
+    /// Spotless folder, for playlists new to this device or deleted, then
+    /// catches up with every synced playlist.
     pub(super) fn sync_on_connect(&mut self) {
-        self.send(Command::SyncFolder);
+        let linked = (self.state.library.playlists().iter())
+            .filter_map(|list| list.sync.as_ref())
+            .filter(|link| !link.uri.is_empty())
+            .map(|link| link.uri.clone())
+            .collect();
+        self.send(Command::SyncFolder { linked });
     }
 
     /// Reconnected: as signed in, if any playlist is synced.
@@ -359,53 +358,39 @@ impl Controller {
         }
     }
 
-    /// Takes in the Spotless folder's playlists: one gone from it was
-    /// deleted on another device, and one this device never had opens.
-    pub(super) fn sync_folder_read(&mut self, result: Result<Vec<(String, String)>, String>) {
-        let folder = match result {
+    /// Takes in the Spotless folder's playlists: one this device never had
+    /// opens, and one Spotify says was deleted (sync stopped or deleted on
+    /// another device) is taken away. Not being in the folder alone takes
+    /// nothing away: only Spotify's word, for the account it was seen in.
+    pub(super) fn sync_folder_read(&mut self, result: Result<Folder, String>) {
+        let Folder {
+            lists: folder,
+            deleted,
+        } = match result {
             Ok(folder) => folder,
             Err(error) => {
                 log::warn!("unable to read the Spotless folder: {error}");
                 return self.sync_caught_up();
             }
         };
-        let in_folder: HashSet<&str> = folder.iter().map(|(uri, _)| uri.as_str()).collect();
-        // Seen in the folder, one just made is there: gone from it later,
-        // it was deleted.
-        for list in self.state.library.playlists() {
-            if let Some(link) = &list.sync
-                && in_folder.contains(link.uri.as_str())
-                && let Some(syncing) = self.syncing.get_mut(&list.id)
-            {
-                syncing.created = None;
+        let SessionState::Ready { user } = &self.state.session else {
+            return;
+        };
+        let user = user.clone();
+        for uri in deleted {
+            let Some(list) = self.state.library.synced(&uri) else {
+                continue;
+            };
+            if list.sync.as_ref().is_none_or(|link| link.account != user) {
+                continue;
             }
-        }
-        let gone: Vec<PlaylistId> = self
-            .state
-            .library
-            .playlists()
-            .iter()
-            .filter(|list| {
-                list.sync.as_ref().is_some_and(|link| {
-                    !link.uri.is_empty() && !in_folder.contains(link.uri.as_str())
-                })
-            })
-            .map(|list| list.id)
-            .filter(|id| {
-                self.syncing
-                    .get(id)
-                    .and_then(|syncing| syncing.created)
-                    .is_none_or(|at| at.elapsed() > JUST_CREATED)
-            })
-            .collect();
-        for id in gone {
-            self.unsync(id);
-            if let Some(list) = self.state.library.get(id) {
-                self.state.notice = Some(format!(
-                    "{} was taken off Spotify on another device; kept here, not synced.",
-                    list.name
-                ));
-            }
+            let (id, name) = (list.id, list.name.clone());
+            // Should it come back (put back with UNDO), it opens again.
+            self.state.library.synced_seen.retain(|seen| *seen != uri);
+            self.apply(PlaylistsAction::ClosePlaylist(id));
+            self.state.notice = Some(format!(
+                "“{name}” stopped being synced or was deleted on another device, so it's gone from here too."
+            ));
         }
         // One being made here may be in the folder before it's known here.
         let making = (self.state.library.playlists().iter())
@@ -414,6 +399,21 @@ impl Controller {
             let library = &self.state.library;
             if library.synced(uri).is_none() && !library.synced_seen.contains(uri) {
                 self.open_synced(uri.clone(), name.clone());
+            }
+        }
+        // In this account's folder, it's this account's.
+        let seen: Vec<PlaylistId> = (self.state.library.playlists().iter())
+            .filter(|list| {
+                list.sync.as_ref().is_some_and(|link| {
+                    link.account != user && folder.iter().any(|(uri, _)| *uri == link.uri)
+                })
+            })
+            .map(|list| list.id)
+            .collect();
+        for id in seen {
+            if let Some(link) = self.state.library.get_mut(id).and_then(|l| l.sync.as_mut()) {
+                link.account = user.clone();
+                self.mark_unsaved();
             }
         }
         self.sync_caught_up();
@@ -566,14 +566,18 @@ impl Controller {
                 });
             }
             Ok(uri) => {
+                let account = match &self.state.session {
+                    SessionState::Ready { user } => user.clone(),
+                    _ => String::new(),
+                };
                 list.sync = Some(Link {
                     uri: uri.clone(),
                     // Sent as a rename would be, should it change meanwhile.
                     name: list.name.clone(),
+                    account,
                     ..Link::default()
                 });
                 library.synced_seen.push(uri);
-                self.syncing.entry(id).or_default().created = Some(Instant::now());
                 self.state.notice = Some("Synced: it's the same on your other devices.".into());
                 self.mark_unsaved();
                 self.sync_if_due(id, false, true);

@@ -4,8 +4,9 @@
 //! a song, A renames it, each followed by the other; closed, B misses a
 //! second rename, and opened again has it once, by its new name; then B
 //! stops syncing it, which deletes it from Spotify: B keeps it, and A, open
-//! all along, keeps it unsynced. Then A syncs another, and B, syncing one
-//! by the same name, is asked, and replaces it. Each step's time is
+//! all along, takes it away. Then A syncs another, and B, syncing one by
+//! the same name, is asked, and replaces it: A takes away its own, and
+//! takes B's away too once B stops syncing it. Each step's time is
 //! printed. Nothing plays; the playlist is gone after (the
 //! Spotless folder stays: `sync_probe clean` takes it out if empty).
 //!
@@ -13,7 +14,7 @@
 //!
 //! Sign in through the app first: this reuses its saved credential.
 //! Close Spotless on every device first: one open while this runs opens
-//! the "Spotless e2e" playlists as tabs, and keeps them once deleted.
+//! the "Spotless e2e" playlists as tabs.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -26,11 +27,43 @@ use spotless_core::{Controller, Paths, SyncStatus};
 
 const NAME: &str = "Spotless e2e";
 
-fn device(root: &Path, name: &str) -> Result<Controller> {
+/// The playlists in the account's Spotless folder before the run: the
+/// user's own, which the devices are never to open, nor so touch.
+fn yours() -> Result<Vec<String>> {
+    use librespot_core::cache::Cache;
+    use librespot_core::{Session, SessionConfig};
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async {
+        let paths = Paths::new()?;
+        let cache = Cache::new(Some(paths.config.as_path()), None, None, None)?;
+        let Some(credentials) = cache.credentials() else {
+            bail!("not signed in: start Spotless and sign in first");
+        };
+        let session = Session::new(SessionConfig::default(), Some(cache));
+        session.connect(credentials, true).await?;
+        let folder = spotless_core::spotify::synced::folder(&session).await?;
+        Ok(folder
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(uri, _)| uri)
+            .collect())
+    })
+}
+
+/// A device of its own, which has seen (so won't open) `yours`.
+fn device(root: &Path, name: &str, yours: &[String]) -> Result<Controller> {
     let config = root.join(name).join("config");
     std::fs::create_dir_all(&config)?;
     let real = Paths::new()?;
     std::fs::copy(real.credentials(), config.join("credentials.json"))?;
+    let playlists = config.join("playlists.json");
+    if !playlists.exists() {
+        let mut library = spotless_core::model::Library::new();
+        library.synced_seen = yours.to_vec();
+        let mut file = serde_json::to_value(&library)?;
+        file["version"] = 1.into();
+        std::fs::write(playlists, serde_json::to_vec(&file)?)?;
+    }
     std::fs::write(
         config.join("settings.json"),
         r#"{"spotify_tab_enabled": false}"#,
@@ -43,6 +76,9 @@ fn run(c: &mut Controller) {
     c.receive();
     c.tick();
 }
+
+/// The user's synced playlists, never to be opened.
+static YOURS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
 /// Runs both until `done` holds, or fails after `most`.
 fn until(
@@ -59,6 +95,13 @@ fn until(
         }
         run(a);
         run(b);
+        // Never one of the user's: stop at once should one open.
+        let yours = YOURS.get().map(Vec::as_slice).unwrap_or_default();
+        if yours.iter().any(|uri| {
+            a.state().library.synced(uri).is_some() || b.state().library.synced(uri).is_some()
+        }) {
+            bail!("a device opened one of your synced playlists: stopped");
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     println!("{:5.1}s  {what}", began.elapsed().as_secs_f32());
@@ -115,8 +158,13 @@ fn up_to_date(c: &Controller, id: PlaylistId) -> bool {
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let root = std::env::temp_dir().join(format!("spotless-e2e-{}", std::process::id()));
-    let mut a = device(&root, "a")?;
-    let mut b = device(&root, "b")?;
+    let yours = YOURS.get_or_init(|| yours().expect("the Spotless folder read"));
+    println!(
+        "        {} of yours in the Spotless folder, left alone",
+        yours.len()
+    );
+    let mut a = device(&root, "a", yours)?;
+    let mut b = device(&root, "b", yours)?;
     until(&mut a, &mut b, "both signed in", 60, |a, b| {
         ready(a) && ready(b)
     })?;
@@ -143,7 +191,7 @@ fn main() -> Result<()> {
     // B, "started" now, finds it in the folder: dropped and made again so
     // it reads the folder on signing in.
     drop(b);
-    let mut b = device(&root, "b2")?;
+    let mut b = device(&root, "b2", yours)?;
     until(
         &mut a,
         &mut b,
@@ -191,7 +239,7 @@ fn main() -> Result<()> {
         std::thread::sleep(Duration::from_millis(50));
     }
     println!("{:5.1}s  A sent the rename", began.elapsed().as_secs_f32());
-    let mut b = device(&root, "b2")?;
+    let mut b = device(&root, "b2", yours)?;
     until(
         &mut a,
         &mut b,
@@ -219,21 +267,12 @@ fn main() -> Result<()> {
     }
 
     // B stops syncing it: it's deleted from Spotify, B keeps it, and A,
-    // open all along, keeps it too, unsynced, as Spotify tells it the
-    // list of playlists changed.
+    // open all along, takes it away, as Spotify tells it the list of
+    // playlists changed and answers that the playlist is deleted.
     b.apply(SyncAction::SetSync(list_b, false));
-    until(
-        &mut a,
-        &mut b,
-        "A unsynced it, kept here, still open",
-        30,
-        |a, _| {
-            a.state()
-                .library
-                .get(list_a)
-                .is_some_and(|l| !l.synced() && l.len() == 2)
-        },
-    )?;
+    until(&mut a, &mut b, "A took it away", 30, |a, _| {
+        a.state().library.get(list_a).is_none()
+    })?;
     let kept = b.state().library.get(list_b);
     if !kept.is_some_and(|l| !l.synced() && l.len() == 2) {
         bail!("B didn't keep it");
@@ -253,7 +292,7 @@ fn main() -> Result<()> {
     )?;
 
     // A syncs another; B, syncing one by the same name, is asked, then
-    // replaces it: A, open, keeps its own unsynced.
+    // replaces it: A, open, takes its own away.
     let clash = format!("{NAME} clash");
     a.apply(PlaylistsAction::NewPlaylistWith(vec![track(0)]));
     let first = a.state().viewed;
@@ -276,24 +315,32 @@ fn main() -> Result<()> {
     until(
         &mut a,
         &mut b,
-        "B replaced it; A keeps its own, unsynced",
+        "B replaced it; A took its own away",
         60,
+        |a, b| up_to_date(b, second) && a.state().library.get(first).is_none(),
+    )?;
+    println!("        A: {:?}", a.state().notice);
+    // A opens B's, as Spotify tells it the list of playlists changed.
+    let replacing = clash.to_uppercase();
+    let opened = |a: &Controller| {
+        (a.state().library.playlists().iter()).any(|l| l.synced() && l.name == replacing)
+    };
+    until(&mut a, &mut b, "A opened B's", 30, |a, _| opened(a))?;
+    b.apply(SyncAction::SetSync(second, false));
+    until(
+        &mut a,
+        &mut b,
+        "B stopped syncing it: gone, from A too",
+        30,
         |a, b| {
-            up_to_date(b, second)
-                && a.state()
-                    .library
-                    .get(first)
-                    .is_some_and(|l| !l.synced() && l.len() == 1)
+            b.state()
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("gone from Spotify"))
+                && !opened(a)
         },
     )?;
     println!("        A: {:?}", a.state().notice);
-    b.apply(SyncAction::SetSync(second, false));
-    until(&mut a, &mut b, "B stopped syncing it: gone", 30, |_, b| {
-        b.state()
-            .notice
-            .as_deref()
-            .is_some_and(|n| n.contains("gone from Spotify"))
-    })?;
     let _ = std::fs::remove_dir_all(&root);
     Ok(())
 }
