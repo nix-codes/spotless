@@ -176,6 +176,9 @@ by Font Diner (Apache License 2.0) and
 Open Font License 1.1); their licences are beside them in
 `src/ui/deck/fonts`.
 
+Thanks to [djkollmax](https://github.com/djkollmax) for ideas and
+suggestions, for testing, and for reporting bugs.
+
 Spotless is not made or endorsed by Spotify. Spotify is a trademark of
 Spotify AB.
 
