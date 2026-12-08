@@ -15,7 +15,7 @@ use super::player_strip::{
     HEART_ROOM, HEIGHT, LAMP, NEXT_TIP, PAUSE_TIP, PLAY_TIP, PREVIOUS_TIP, REPEAT_TIP, SHUFFLE_TIP,
     display_clicked, eject_clicked, eq_clicked, follow_press, heart, heart_song, held, length,
     now_lines, pl_clicked, rates, scrobble_lamp, stop_clicked, time_clicked, time_seconds,
-    time_shown, vis_clicked,
+    time_shown, vis_clicked, wheel_volume,
 };
 use super::skin_paint::SkinPaint;
 use super::widgets::KeyTag;
@@ -741,6 +741,7 @@ fn volume(
             actions.push(PlaybackAction::Volume(level));
         }
     }
+    wheel_volume(ui, &response, inputs, actions);
     response.widget_info(|| WidgetInfo::slider(true, f64::from(inputs.volume), "Volume"));
     let level = f32::from(inputs.volume) / 100.0;
     let x = track.left() + level * travel;

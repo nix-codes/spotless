@@ -24,7 +24,7 @@ use spotless_core::playback::Status;
 /// Ctrl+← and →; with Shift too, the far step.
 const SEEK_MS: i64 = 5_000;
 const FAR_SEEK_MS: i64 = 30_000;
-const VOLUME_STEP: u8 = 5;
+pub(super) const VOLUME_STEP: u8 = 5;
 
 /// Tab and PgDn / PgUp step through the playlists and Browse's tabs with
 /// Ctrl, on a Mac too, where ⌘Tab switches apps.
@@ -431,7 +431,7 @@ fn screens(i: &mut InputState, view: &View, inputs: &mut Inputs, actions: &mut A
     });
 }
 
-fn set_volume(inputs: &mut Inputs, volume: u8, actions: &mut Actions) {
+pub(super) fn set_volume(inputs: &mut Inputs, volume: u8, actions: &mut Actions) {
     inputs.volume = volume;
     inputs.unmuted = None;
     actions.push(PlaybackAction::Volume(volume));

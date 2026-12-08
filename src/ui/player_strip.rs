@@ -7,8 +7,8 @@ use crate::ui::keys;
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Align2, Color32, CursorIcon, FontId, Id, Layout, Rect, Response, Sense, Slider, Ui,
-    UiBuilder, pos2, vec2,
+    Align, Align2, Color32, CursorIcon, Event, FontId, Id, Layout, MouseWheelUnit, Rect, Response,
+    Sense, Slider, Ui, UiBuilder, pos2, vec2,
 };
 
 use super::widgets::{
@@ -628,8 +628,54 @@ fn info_row(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions
             inputs.volume = volume;
             actions.push(PlaybackAction::Volume(volume));
         }
+        wheel_volume(ui, &response, inputs, actions);
         ui.label(label("VOL".into()));
     });
+}
+
+/// The mouse wheel over the volume turns it up or down, as Winamp's did:
+/// a notch is a step of the volume keys, and a touchpad's smooth scroll
+/// makes a step every notch's worth of points.
+pub(super) fn wheel_volume(
+    ui: &Ui,
+    response: &Response,
+    inputs: &mut Inputs,
+    actions: &mut Actions,
+) {
+    let id = Id::new("volume-wheel");
+    if !response.contains_pointer() {
+        ui.data_mut(|d| d.remove::<f32>(id));
+        return;
+    }
+    let carried = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let notch = ui.ctx().options(|o| o.input_options.line_scroll_speed);
+    let (steps, left) = ui.input(|i| {
+        let events = i.events.iter().filter_map(|event| match event {
+            Event::MouseWheel { unit, delta, .. } => Some(match unit {
+                MouseWheelUnit::Line => delta.y,
+                MouseWheelUnit::Point => delta.y / notch,
+                MouseWheelUnit::Page => delta.y,
+            }),
+            _ => None,
+        });
+        wheel_steps(events, carried)
+    });
+    ui.data_mut(|d| d.insert_temp(id, left));
+    if steps != 0 {
+        let step = i32::from(keys::VOLUME_STEP);
+        let volume = (i32::from(inputs.volume) + step * steps).clamp(0, 100) as u8;
+        if volume != inputs.volume {
+            keys::set_volume(inputs, volume, actions);
+        }
+    }
+}
+
+/// Whole steps up (positive) or down in wheel notches, wheel up being
+/// up, with what is left of a notch carried to the next frame.
+fn wheel_steps(notches: impl Iterator<Item = f32>, carried: f32) -> (i32, f32) {
+    let total = carried + notches.sum::<f32>();
+    let steps = total.trunc();
+    (steps as i32, total - steps)
 }
 
 /// Seek, across the strip, with the song's length at its end.
@@ -732,5 +778,19 @@ fn buttons_row(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Acti
         .clicked()
     {
         actions.push(PlaybackAction::SetRepeat(!view.repeat));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wheel_steps;
+
+    #[test]
+    fn a_wheel_notch_is_a_step_and_part_of_one_carries() {
+        assert_eq!(wheel_steps([1.0, 1.0].into_iter(), 0.0), (2, 0.0));
+        assert_eq!(wheel_steps([-1.0].into_iter(), 0.0), (-1, 0.0));
+        let (steps, left) = wheel_steps([0.6].into_iter(), 0.0);
+        assert_eq!(steps, 0);
+        assert_eq!(wheel_steps([0.6].into_iter(), left).0, 1);
     }
 }
