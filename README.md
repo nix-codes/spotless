@@ -78,12 +78,13 @@ To uninstall, use *Settings > Apps > Installed apps > Spotless*, or run
 
 ### Linux
 
-For 64-bit PCs with glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36
-and newer).
+For 64-bit PCs, and 64-bit ARM computers such as a Raspberry Pi, with glibc
+2.35 or later (Ubuntu 22.04, Debian 12, Raspberry Pi OS 12, Fedora 36 and
+newer).
 
-1. Download `spotless-<version>-linux-x64.tar.gz` from the
-   [Releases](https://github.com/nix-codes/spotless/releases) page and
-   unpack it.
+1. Download `spotless-<version>-linux-x64.tar.gz` (`linux-arm64` for ARM)
+   from the [Releases](https://github.com/nix-codes/spotless/releases) page
+   and unpack it.
 2. Run `./install.sh` in the `Spotless` folder. It installs
    `~/.local/bin/spotless` and a launcher with its icon, for your user only.
    Spotless says when a newer release is out and, once you agree, installs

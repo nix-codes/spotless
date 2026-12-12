@@ -1,5 +1,7 @@
 # Builds and checks Spotless on every push, on Linux, Windows and macOS,
 # and makes the Windows zip that packaging/windows/build.sh makes locally.
+# The Linux tarball for 64-bit ARM (Raspberry Pis) is made too, as the
+# release makes it.
 # The core (core/, spotless-core) is also built for Android, which it is
 # shared with, as the library the Android app loads (android/ffi,
 # spotless-ffi).
@@ -90,6 +92,49 @@ jobs:
         with:
           name: spotless-windows-x64
           path: target/dist/*.zip
+          if-no-files-found: error
+
+  linux-arm64:
+    name: Linux arm64
+    runs-on: ubuntu-24.04-arm
+    # As the release builds it (desktop-release.yml), so the tarball runs on
+    # Raspberry Pi OS 12, whose glibc is older than the runner's.
+    container: ubuntu:22.04
+    steps:
+      - name: System libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git libasound2-dev pkg-config
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@v7
+
+      # rust-toolchain.toml picks the toolchain.
+      - name: Rust
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          "$HOME/.cargo/bin/rustup" toolchain install
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # Shared with the Desktop Release workflow. Only main's runs save a
+      # cache: a branch's would push main's out of GitHub's 10 GB, and
+      # branches read main's anyway.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-arm64
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Tests
+        run: cargo test --workspace --release
+
+      - name: Linux tarball
+        run: packaging/linux/build.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spotless-linux-arm64
+          path: target/dist/*.tar.gz
           if-no-files-found: error
 
   android:

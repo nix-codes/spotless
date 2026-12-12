@@ -32,8 +32,18 @@ env:
 
 jobs:
   linux:
-    name: Linux
-    runs-on: ubuntu-24.04
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          # Raspberry Pis and other 64-bit ARM computers. Its cache is the
+          # one the Build workflow's linux-arm64 job saves.
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            cache: linux-arm64
+    runs-on: ${{ matrix.runner }}
     # Built against an older glibc (2.35), so it runs on older systems too
     # (Ubuntu 22.04, Debian 12 and anything newer).
     container: ubuntu:22.04
@@ -57,6 +67,7 @@ jobs:
       # Reads main's cache and saves none: a tag's is seen by no other run.
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: ${{ matrix.cache }}
           save-if: false
 
       - name: Version
@@ -69,7 +80,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: linux
+          name: linux-${{ matrix.arch }}
           path: target/dist/*.tar.gz
           if-no-files-found: error
 
@@ -165,7 +176,7 @@ jobs:
           # checks an update against it, and sha256sum -c checks a download.
           (cd dist && sha256sum -- *) > SHA256SUMS
           {
-            echo "Spotless $version for Linux, Windows and macOS, 64-bit."
+            echo "Spotless $version for Linux (x64 and arm64), Windows and macOS, 64-bit."
             echo
             packaging/release.sh notes "$GITHUB_REF_NAME"
           } > notes.md

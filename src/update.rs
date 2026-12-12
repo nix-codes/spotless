@@ -31,6 +31,8 @@ pub const RESTARTED: &str = "--restarted";
 /// path inside it.
 const PLATFORM: Option<(&str, &str)> = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some(("linux-x64.tar.gz", "Spotless/spotless"))
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    Some(("linux-arm64.tar.gz", "Spotless/spotless"))
 } else if cfg!(all(windows, target_arch = "x86_64")) {
     Some(("windows-x64.zip", "Spotless/Spotless.exe"))
 } else {

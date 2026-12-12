@@ -1,12 +1,20 @@
 #!/bin/sh
 # Builds Spotless for Linux and packs it for handing out:
-#   target/dist/spotless-<version>-linux-x64.tar.gz
+#   target/dist/spotless-<version>-linux-<x64 or arm64>.tar.gz
+# for the kind of computer it runs on.
 # A Spotless folder with spotless, install.sh, uninstall.sh, the icons and
 # launcher they install, README.txt and LICENSE in it.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 export PATH="$HOME/.cargo/bin:$PATH"
+
+# The names src/update.rs looks for.
+case $(uname -m) in
+    x86_64) arch=x64 ;;
+    aarch64) arch=arm64 ;;
+    *) echo "No Linux package for $(uname -m)" >&2; exit 1 ;;
+esac
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
 cargo build --release --manifest-path "$root/Cargo.toml"
@@ -22,7 +30,7 @@ cp "$root/packaging/applications/spotless.desktop" "$dir/applications/"
 sed "s/@VERSION@/$version/g" "$root/packaging/linux/README.txt" > "$dir/README.txt"
 cp "$root/LICENSE" "$dir/LICENSE"
 
-out="$root/target/dist/spotless-$version-linux-x64.tar.gz"
+out="$root/target/dist/spotless-$version-linux-$arch.tar.gz"
 mkdir -p "$root/target/dist"
 tar -czf "$out" -C "$stage" Spotless
 echo "Built $out"
