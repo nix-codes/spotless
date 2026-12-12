@@ -221,6 +221,9 @@ impl Demo {
         let ctx = ui.ctx().clone();
         let state = self.controller.state();
         let look = self.look.get_or_insert_with(|| {
+            // Skins as a PC's graphics card takes them: the harness leaves
+            // egui's small stand-in.
+            ctx.input_mut(|input| input.max_texture_side = 8192);
             use_skin(&ctx, self.desktop.skin.as_deref(), state.settings.phosphor)
                 .expect("the built-in skins load")
         });

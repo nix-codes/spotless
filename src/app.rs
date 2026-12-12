@@ -79,6 +79,9 @@ impl App {
         let settings = &desktop;
         let palette = Palette::CLASSIC;
         palette.apply(&cc.egui_ctx);
+        if let Some(side) = max_texture_side(cc) {
+            cc.egui_ctx.input_mut(|input| input.max_texture_side = side);
+        }
         ui::deck::install_fonts(&cc.egui_ctx);
         // Set as it is, not as a change: egui scales the screen it had by a
         // change, and before the first frame that's a stand-in 10,000
@@ -409,6 +412,18 @@ impl App {
         self.skin_note = look.note;
         Ok(())
     }
+}
+
+/// The biggest texture the graphics card takes, a side. egui only hears of
+/// it with the first frame, and the skin is loaded before that.
+fn max_texture_side(cc: &eframe::CreationContext<'_>) -> Option<usize> {
+    use eframe::glow::{HasContext, MAX_TEXTURE_SIZE};
+
+    let gl = cc.gl.as_ref()?;
+    // SAFETY: eframe makes its OpenGL context current before it creates
+    // the app.
+    let side = unsafe { gl.get_parameter_i32(MAX_TEXTURE_SIZE) };
+    usize::try_from(side).ok().filter(|&side| side > 0)
 }
 
 /// A skin in use: its colours, its pieces and what it lacks or got wrong.

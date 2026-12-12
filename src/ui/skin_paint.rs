@@ -19,7 +19,8 @@ use crate::skin::Bitmap;
 use crate::skin::font::fold;
 use crate::skin::format::{Filter, Font, Role, Skin, State};
 
-/// How much pixel art is enlarged before it is scaled down.
+/// How much pixel art is enlarged before it is scaled down, where the
+/// graphics card takes textures that big.
 const ENLARGE: usize = 4;
 
 /// The pieces the skinned player strip needs; without any of them, the
@@ -53,14 +54,15 @@ pub struct SkinPaint {
 
 impl SkinPaint {
     pub fn new(ctx: &egui::Context, skin: Skin) -> Self {
-        let enlarge = match skin.filter {
-            Filter::Pixel => ENLARGE,
-            Filter::Smooth => 1,
-        };
+        let max_side = ctx.input(|input| input.max_texture_side);
         let textures = skin
             .images
             .iter()
             .map(|(path, bitmap)| {
+                let enlarge = match skin.filter {
+                    Filter::Pixel => enlargement(bitmap, max_side),
+                    Filter::Smooth => 1,
+                };
                 let texture = ctx.load_texture(
                     format!("skin-{path}"),
                     enlarged(bitmap, enlarge),
@@ -334,6 +336,14 @@ pub fn state(response: &egui::Response, on: bool, enabled: bool) -> State {
     }
 }
 
+/// How many times an image is enlarged: `ENLARGE`, or less for one that
+/// would be more than `max_side` pixels a side, the most the graphics card
+/// takes (2048 on a Raspberry Pi 3).
+fn enlargement(bitmap: &Bitmap, max_side: usize) -> usize {
+    let side = bitmap.width.max(bitmap.height).max(1) as usize;
+    (max_side / side).clamp(1, ENLARGE)
+}
+
 /// An image `enlarge` times the size, each pixel a square block.
 fn enlarged(bitmap: &Bitmap, enlarge: usize) -> ColorImage {
     let (width, height) = (bitmap.width as usize, bitmap.height as usize);
@@ -350,4 +360,38 @@ fn enlarged(bitmap: &Bitmap, enlarge: usize) -> ColorImage {
         }
     }
     ColorImage::from_rgba_unmultiplied([width * enlarge, height * enlarge], &rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skin::format::built_in::winamp_classic;
+
+    /// The biggest side of Winamp Classic's textures, on a graphics card
+    /// that takes `max_side`.
+    fn biggest(max_side: usize) -> usize {
+        let ctx = egui::Context::default();
+        ctx.input_mut(|input| input.max_texture_side = max_side);
+        let paint = SkinPaint::new(&ctx, winamp_classic().unwrap());
+        let sides = paint.textures.values().map(|(texture, _, _)| {
+            let [width, height] = texture.size();
+            width.max(height)
+        });
+        sides.max().unwrap()
+    }
+
+    #[test]
+    fn a_skins_textures_fit_the_graphics_card() {
+        // A Raspberry Pi 3 and a Pi 5.
+        assert!(biggest(2048) <= 2048);
+        assert!(biggest(4096) <= 4096);
+    }
+
+    #[test]
+    fn pixel_art_is_enlarged_in_full_where_it_fits() {
+        let ctx = egui::Context::default();
+        ctx.input_mut(|input| input.max_texture_side = 8192);
+        let paint = SkinPaint::new(&ctx, winamp_classic().unwrap());
+        assert!(paint.textures.values().all(|(_, _, by)| *by == ENLARGE));
+    }
 }
