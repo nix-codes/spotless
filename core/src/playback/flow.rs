@@ -41,7 +41,7 @@ pub enum Do {
         play: bool,
         position_ms: u32,
     },
-    /// Opens `uri` ahead on the player. `again`: even if it's opened ahead
+    /// Opens `uri` ahead on the player. `again`: even if it's opening
     /// already, as that was on a session gone.
     Preload { uri: SongUri, again: bool },
     Stop,
@@ -66,6 +66,9 @@ pub struct Flow {
     /// The player said it's time to preload the song to follow, and the
     /// playing song hasn't ended since.
     preload_due: bool,
+    /// The session was replaced since the song was loaded: if its audio
+    /// stops coming, it's opened again before the new session is blamed.
+    session_newer: bool,
 }
 
 impl Flow {
@@ -106,23 +109,20 @@ impl Flow {
     }
 
     /// A new session, for one that dropped, now opens songs. A song playing
-    /// on with the audio it has goes on until it ends; one whose audio
-    /// stopped coming, or a paused or loading one, is opened again on the
-    /// new session where it was. The song to follow, if preloaded, was
-    /// preloaded on the session gone.
+    /// goes on, even one waiting for its audio: its download moves to the
+    /// new session by itself. A paused or loading one is opened again on
+    /// the new session where it was. The song to follow is opened ahead
+    /// again if it was still opening, on the session gone.
     pub fn session_changed(&mut self, now: Instant) -> Vec<Do> {
         let state = &self.snapshot;
-        let flowing = state.status == Status::Playing
-            && state
-                .reported_at
-                .is_some_and(|at| now.duration_since(at) < REPORTS_DUE);
-        if flowing {
-            log::info!("the playing song goes on with the audio it has");
+        if state.status == Status::Playing {
+            log::info!("the playing song goes on, downloading through the new session");
+            self.session_newer = true;
             return self.preload(true);
         }
-        let playing = matches!(state.status, Status::Playing | Status::Loading);
+        let playing = state.status == Status::Loading;
         let position_ms = state.position_at(now);
-        let (Some(uri), Status::Playing | Status::Paused | Status::Loading) =
+        let (Some(uri), Status::Paused | Status::Loading) =
             (self.uri.clone(), state.status)
         else {
             return Vec::new();
@@ -158,6 +158,21 @@ impl Flow {
             }
             Event::Ended { stalled, .. } => {
                 self.preload_due = false;
+                let position_ms = self.snapshot.position_ms;
+                let short = self.snapshot.track.as_ref().is_some_and(|track| {
+                    position_ms.saturating_add(CUT_MARGIN_MS) < track.duration_ms
+                });
+                // It may have stopped for how it was opened, on the session
+                // gone: opened again on the new one, once.
+                if *stalled
+                    && online
+                    && short
+                    && self.session_newer
+                    && let Some(uri) = self.uri.clone()
+                {
+                    log::info!("song stalled at {position_ms} ms; opened again on the new session");
+                    return vec![self.start(&uri, true, position_ms)];
+                }
                 // The audio stopped coming for want of a connection: the
                 // session is let go, so a new one is made once Spotify
                 // answers, and the song goes on then.
@@ -167,10 +182,7 @@ impl Flow {
                 }
                 // Offline, a song that ended short of its end was cut
                 // short: the next would fail too. Near its end, it's over.
-                let cut = offline
-                    && self.snapshot.track.as_ref().is_some_and(|track| {
-                        self.snapshot.position_ms.saturating_add(CUT_MARGIN_MS) < track.duration_ms
-                    });
+                let cut = offline && short;
                 log::info!(
                     "song ended at {} of {} ms, {}{}",
                     self.snapshot.position_ms,
@@ -211,7 +223,13 @@ impl Flow {
                 ) {
                     let offline = unreachable || !online;
                     log::info!("song unavailable, {}", if offline { "offline" } else { "online" });
-                    done.push(Do::Tell(EngineEvent::Unavailable { offline }));
+                    // One opened again partway waits where it was.
+                    let position_ms = self.snapshot.position_ms;
+                    done.push(Do::Tell(if offline && position_ms > 0 {
+                        EngineEvent::Cut { position_ms }
+                    } else {
+                        EngineEvent::Unavailable { offline }
+                    }));
                 }
             }
             _ => {}
@@ -226,6 +244,7 @@ impl Flow {
     /// for.
     fn start(&mut self, uri: &SongUri, play: bool, position_ms: u32) -> Do {
         self.request += 1;
+        self.session_newer = false;
         self.uri = Some(uri.clone());
         Do::Load {
             request: self.request,
@@ -503,6 +522,50 @@ mod tests {
     }
 
     #[test]
+    fn a_song_stalling_after_a_new_session_is_opened_again_on_it_once() {
+        let now = Instant::now();
+        let mut flow = playing(200_000, 60_000, now);
+        flow.follow(Some((entry(2), "b".into())));
+        flow.session_changed(now);
+        let stalled = |request| Event::Ended {
+            request,
+            stalled: true,
+        };
+        // The new session is left be, and the song to follow still follows.
+        assert_eq!(flow.event(stalled(1), true, now), [load(2, "a", 60_000)]);
+        assert!(flow.follow.is_some());
+        // Stalling again, it's the new session that doesn't reach Spotify.
+        let done = flow.event(stalled(2), true, now);
+        assert_eq!(acts(&done), [&Do::LetSessionGo, &Do::Stop]);
+    }
+
+    #[test]
+    fn a_song_that_doesnt_open_again_partway_waits_where_it_was() {
+        let now = Instant::now();
+        let mut flow = Flow::default();
+        flow.load(&"spotify:track:a".into(), 60_000);
+        flow.event(
+            Event::Loading {
+                request: 1,
+                position_ms: 60_000,
+            },
+            true,
+            now,
+        );
+        let failed = Event::Failed {
+            request: 1,
+            error: OpenError::Unreachable,
+        };
+        let done = flow.event(failed, true, now);
+        assert_eq!(
+            tells(&done),
+            [&EngineEvent::Cut {
+                position_ms: 60_000
+            }]
+        );
+    }
+
+    #[test]
     fn offline_a_song_ending_short_is_cut_but_near_its_end_is_over() {
         let now = Instant::now();
         let ended = Event::Ended {
@@ -641,12 +704,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_opens_a_stalled_song_again_where_it_was() {
+    fn a_new_session_leaves_a_song_waiting_for_its_audio_to_go_on() {
         let now = Instant::now();
         let mut flow = playing(200_000, 60_000, now);
-        // Reports stopped coming: the position counts on only to their due.
-        let done = flow.session_changed(now + Duration::from_secs(10));
-        assert_eq!(done, [load(2, "a", 61_500)]);
+        // Reports stopped coming: its download goes on by itself.
+        let done = flow.session_changed(now + Duration::from_secs(5));
+        assert!(done.is_empty());
     }
 
     #[test]

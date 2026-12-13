@@ -46,6 +46,12 @@ pub trait Remote: Send + Sync + 'static {
     fn get(&self, server: usize, range: Range<usize>) -> BoxFuture<'static, Result<Body, Fault>>;
     /// The server stopped sending, or sent too slowly.
     fn gave_out(&self, server: usize);
+    /// Resolves once the way to the servers is replaced, as by a new session
+    /// after the network changed: what's being asked is then asked again,
+    /// as its answer may never come.
+    fn renewed(&self) -> BoxFuture<'static, ()> {
+        Box::pin(std::future::pending())
+    }
     /// Whether it's asked for whole stretches (`plan`), not parts: its
     /// server takes long to answer each request, then sends fast. Its
     /// first server alone is asked.
@@ -77,6 +83,15 @@ enum Command {
 impl Shared {
     fn plan(&self) -> MutexGuard<'_, Plan> {
         self.plan.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Parts are asked ahead from now on. The download is woken to do so:
+    /// with nothing coming or asked for, a song opened ahead would stay at
+    /// its start until it plays, and one gone to a place already in would
+    /// wait until that runs out.
+    fn stream(&self) {
+        self.plan().streaming = true;
+        let _ = self.commands.send(Command::Ask(Vec::new()));
     }
 
     fn ask(&self, parts: Vec<Part>) {
@@ -191,7 +206,7 @@ impl Read for Downloading {
         // and plays on, so stream again.
         if self.probing && !self.seeked {
             self.probing = false;
-            self.shared.plan().streaming = true;
+            self.shared.stream();
         }
         self.seeked = false;
         let offset = self.position as usize;
@@ -256,7 +271,7 @@ impl Downloading {
 
 impl Download for Progress {
     fn stream(&self) {
-        self.shared.plan().streaming = true;
+        self.shared.stream();
     }
 
     fn whole(&self) -> bool {
@@ -318,8 +333,15 @@ async fn fetch(
         on_whole(file.as_file_mut());
         return;
     }
+    let mut renewed = remote.renewed();
     loop {
         tokio::select! {
+            () = &mut renewed => {
+                renewed = remote.renewed();
+                quiet = false;
+                // A read waiting gets its whole time again.
+                shared.changed.notify_all();
+            }
             command = commands.recv() => match command {
                 Some(Command::Ask(parts)) => {
                     quiet = false;
@@ -393,7 +415,15 @@ async fn fetch(
             busy = true;
             let (shared, remote, done) = (Arc::clone(&shared), Arc::clone(&remote), done.clone());
             tokio::spawn(async move {
-                let result = fetch_part(&shared, remote.as_ref(), part.range, &done).await;
+                let result = loop {
+                    let renewed = remote.renewed();
+                    tokio::select! {
+                        result = fetch_part(&shared, remote.as_ref(), part.range.clone(), &done) => {
+                            break result;
+                        }
+                        () = renewed => {}
+                    }
+                };
                 let _ = done.send(result);
             });
         }

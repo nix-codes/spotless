@@ -12,7 +12,7 @@
 //! Each song opens through the source its URI names ([`Sources`]): Spotify's
 //! on the session, MEGA's with no account. The engine is there from the start, signed in
 //! or not: a new session, on signing in or for one that dropped, opens Spotify's songs from
-//! then on, and the playing song plays on with the audio it has.
+//! then on, and the playing song plays on, downloading through it.
 
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -194,8 +194,7 @@ impl Engine {
     }
 
     /// Opens Spotify's songs on a new session: on signing in, or for one
-    /// that dropped. A playing song plays on with the audio it has, until
-    /// it ends. With None, signed out, a Spotify song stops and the rest
+    /// that dropped. A playing song plays on, downloading through it. With None, signed out, a Spotify song stops and the rest
     /// play on.
     pub fn set_session(&mut self, session: Option<&Session>) {
         self.shared.sources.spotify.set_session(session);

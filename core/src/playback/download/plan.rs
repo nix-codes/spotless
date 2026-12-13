@@ -174,7 +174,9 @@ impl Plan {
         };
         let ping = self.ping().as_secs_f32();
         let wanted = ((AHEAD_FACTOR * ping * self.bytes_per_second as f32) as usize)
-            .max((ping * self.throughput as f32) as usize);
+            .max((ping * self.throughput as f32) as usize)
+            // However fast the server: with nothing coming, something is.
+            .max(1);
         if pending >= wanted {
             return Vec::new();
         }

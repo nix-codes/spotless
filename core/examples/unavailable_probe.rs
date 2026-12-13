@@ -3,8 +3,10 @@
 //! skipped like the second, even while the session's socket hasn't noticed
 //! the network went (it can take a minute and a half): whether the network
 //! goes between songs, or in the middle of one still downloading. And when
-//! a downloaded song ends with no signal, and the signal comes back while
-//! the next one loads, it's the next one that plays, not the same again.
+//! a downloaded song ends with no signal, the next one, opened ahead, plays
+//! on through the signal's coming back, without loading again.
+//! And a song still downloading when the signal goes, and comes back before
+//! its audio runs out, plays on without a stop.
 //!
 //! The session goes through a proxy run here, which then "loses the
 //! network": it closes every connection but the session's own, and refuses
@@ -51,8 +53,8 @@ async fn main() -> Result<()> {
     let paths = Paths::new()?;
     let mut session = connect(&paths, &proxy).await?;
     let tracks = catalog::songs(&session, DEFAULT_ALBUM).await?.tracks;
-    let [_, first, second, third, fourth, fifth, sixth, ..] = tracks.as_slice() else {
-        bail!("the album needs seven songs");
+    let [_, first, second, third, fourth, fifth, sixth, seventh, ..] = tracks.as_slice() else {
+        bail!("the album needs eight songs");
     };
 
     let (sender, mut events) = mpsc::unbounded_channel();
@@ -104,7 +106,7 @@ async fn main() -> Result<()> {
     .await;
     watch(&mut events, Duration::from_secs(4)).await;
 
-    println!("\nsignal back while the next song loads: a new session");
+    println!("\nsignal back with the next song started: a new session");
     proxy.unstall();
     session.shutdown();
     session = connect(&paths, &proxy).await?;
@@ -113,14 +115,36 @@ async fn main() -> Result<()> {
     println!(
         "  {}",
         verdict(
-            seen.playing.as_deref() == Some(sixth.title.as_str()),
-            &format!("playing the next song, {}", sixth.title)
+            !seen.loaded && seen.playing.as_deref() == Some(sixth.title.as_str()),
+            &format!("playing on the next song, {}", sixth.title)
+        )
+    );
+
+    println!("\ndownloads slowed, a song still downloading, and no signal");
+    proxy.slow.store(true, Ordering::SeqCst);
+    engine.load(&third.uri, 0);
+    watch(&mut events, Duration::from_secs(12)).await;
+    proxy.stall();
+    watch(&mut events, Duration::from_secs(2)).await;
+
+    println!("\nsignal back before its audio runs out: a new session");
+    proxy.slow.store(false, Ordering::SeqCst);
+    proxy.unstall();
+    session.shutdown();
+    session = connect(&paths, &proxy).await?;
+    engine.set_session(Some(&session));
+    let seen = watch(&mut events, Duration::from_secs(30)).await;
+    println!(
+        "  {}",
+        verdict(
+            !seen.loaded && seen.cut.is_none() && !session.is_invalid(),
+            "played on, the new session left be"
         )
     );
 
     println!("\ndownloads slowed, a song from its start");
     proxy.slow.store(true, Ordering::SeqCst);
-    engine.load(&third.uri, 0);
+    engine.load(&fourth.uri, 0);
     watch_until(
         &mut events,
         Duration::from_secs(30),
@@ -145,12 +169,12 @@ async fn main() -> Result<()> {
     proxy.slow.store(false, Ordering::SeqCst);
     session = connect(&paths, &proxy).await?;
     engine.set_session(Some(&session));
-    engine.load(&third.uri, seen.cut.unwrap_or_default());
+    engine.load(&fourth.uri, seen.cut.unwrap_or_default());
     watch(&mut events, Duration::from_secs(5)).await;
 
     println!("\ndownloads slowed, network lost while the next song loads");
     proxy.slow.store(true, Ordering::SeqCst);
-    engine.load(&fourth.uri, 0);
+    engine.load(&seventh.uri, 0);
     watch(&mut events, Duration::from_secs(2)).await;
     proxy.cut();
     let began = Instant::now();
@@ -197,6 +221,8 @@ struct Seen {
     cut: Option<u32>,
     /// The song last seen playing.
     playing: Option<String>,
+    /// A song loaded.
+    loaded: bool,
 }
 
 /// Prints what the engine reports for `long`.
@@ -220,6 +246,7 @@ async fn watch_until(
         match event {
             EngineEvent::Snapshot(snapshot) => {
                 let title = snapshot.track.map(|t| t.title).unwrap_or_default();
+                seen.loaded |= snapshot.status == Status::Loading;
                 if snapshot.status == Status::Playing {
                     seen.playing = Some(title.clone());
                 }

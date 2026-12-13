@@ -23,6 +23,8 @@ enum Server {
     /// Trickles the first time, far slower than a song plays; sends all
     /// of it after.
     Trickling,
+    /// Never answers until the way to it is replaced.
+    Stuck,
 }
 
 struct FakeRemote {
@@ -32,6 +34,8 @@ struct FakeRemote {
     gave_out: StdMutex<Vec<usize>>,
     /// Asked for stretches, not parts.
     stretches: bool,
+    /// Turned true when the way to the servers is replaced.
+    way: tokio::sync::watch::Sender<bool>,
 }
 
 impl FakeRemote {
@@ -42,6 +46,7 @@ impl FakeRemote {
             asked: StdMutex::default(),
             gave_out: StdMutex::default(),
             stretches: false,
+            way: Default::default(),
         })
     }
 
@@ -58,6 +63,7 @@ impl FakeRemote {
             asked: StdMutex::default(),
             gave_out: StdMutex::default(),
             stretches: true,
+            way: Default::default(),
         })
     }
 }
@@ -79,9 +85,13 @@ impl Remote for FakeRemote {
         };
         let data = self.data.slice(range);
         let kind = self.servers[server];
+        let replaced = *self.way.borrow();
         async move {
+            if kind == Server::Stuck && !replaced {
+                std::future::pending::<()>().await;
+            }
             let body: Body = match kind {
-                Server::Good => {
+                Server::Good | Server::Stuck => {
                     let chunks: Vec<_> = data.chunks(16 * 1024).map(Bytes::copy_from_slice).collect();
                     futures_util::stream::iter(chunks.into_iter().map(Ok)).boxed()
                 }
@@ -131,6 +141,16 @@ impl Remote for FakeRemote {
 
     fn stretches(&self) -> bool {
         self.stretches
+    }
+
+    fn renewed(&self) -> BoxFuture<'static, ()> {
+        let mut way = self.way.subscribe();
+        async move {
+            if way.changed().await.is_err() {
+                std::future::pending().await
+            }
+        }
+        .boxed()
     }
 }
 
@@ -211,6 +231,22 @@ async fn a_seek_reads_from_there_without_the_parts_before() {
     assert_eq!(read, remote.data[3_000_000..3_001_000]);
     let asked = remote.asked.lock().unwrap();
     assert!(asked.iter().all(|(_, r)| r.start >= 3_000_000), "{asked:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_stuck_on_the_old_way_is_asked_again_on_the_new_one() {
+    let remote = FakeRemote::new(500_000, vec![Server::Stuck]);
+    let (mut file, progress, _) = start(&remote, 40 * 1024);
+    progress.stream();
+    let began = Instant::now();
+    let read = tokio::task::spawn_blocking(move || {
+        let mut all = Vec::new();
+        file.read_to_end(&mut all).map(|_| all)
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    remote.way.send_replace(true);
+    assert_eq!(read.await.unwrap().unwrap(), remote.data);
+    assert!(began.elapsed() < READ_TIMEOUT / 2 && !progress.stalled());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -401,4 +437,47 @@ async fn a_file_started_with_its_end_never_asks_for_it() {
     assert_eq!(kept_once_whole(&kept).await.as_deref(), Some(&remote.data[..]));
     let asked = remote.asked.lock().unwrap();
     assert_eq!(asked.as_slice(), [(0, MINIMUM_PART..size - 128 * 1024)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_song_opened_ahead_downloads_whole_before_it_plays() {
+    let remote = FakeRemote::new(2_000_000, vec![Server::Good]);
+    let (_file, progress, kept) = start(&remote, 40 * 1024);
+    // Open, with no read yet: the download waits on nothing by now.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    progress.stream();
+    for _ in 0..200 {
+        if kept.lock().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(kept.lock().unwrap().as_deref() == Some(&remote.data[..]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_seek_the_rest_downloads_without_a_read_running_out() {
+    let remote = FakeRemote::new(2_000_000, vec![Server::Slow]);
+    // At this rate the few seconds a read asks ahead are in already.
+    let (mut file, progress, kept) = start(&remote, 1024);
+    progress.stream();
+    // The decoder looks for its place, and ends at one already in.
+    tokio::task::spawn_blocking(move || {
+        let mut some = vec![0; 1000];
+        file.seek(SeekFrom::Start(1_000_000)).unwrap();
+        file.read_exact(&mut some[..1]).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        file.seek(SeekFrom::Start(1_000_500)).unwrap();
+        file.read_exact(&mut some).unwrap();
+        file.read_exact(&mut some).unwrap();
+    })
+    .await
+    .unwrap();
+    for _ in 0..300 {
+        if kept.lock().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(kept.lock().unwrap().as_deref() == Some(&remote.data[..]));
 }

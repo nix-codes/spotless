@@ -28,6 +28,7 @@ use librespot_core::{Error, FileId, SpotifyId, SpotifyUri};
 use librespot_metadata::audio::{AudioFileFormat, AudioFiles, AudioItem, UniqueFields};
 use serde::{Deserialize, Serialize};
 use symphonia::core::probe::Hint;
+use tokio::sync::watch;
 
 use crate::model::SongUri;
 use crate::playback::cache::SongCache;
@@ -64,9 +65,10 @@ const AUDIO_IV: [u8; 16] = [
 const FIRST_PART_TIME: Duration = Duration::from_secs(10);
 
 /// Opens songs on the session, which a reconnect replaces. With none,
-/// signed out, they don't open.
+/// signed out, they don't open. A song still downloading when the session
+/// is replaced goes on downloading through the new one.
 pub struct SpotifyAudio {
-    session: Mutex<Option<Session>>,
+    session: watch::Sender<Option<Session>>,
     runtime: tokio::runtime::Handle,
     cache: Arc<SongCache>,
     /// The servers' hosts that stopped sending, or sent too slowly, on this
@@ -78,7 +80,7 @@ impl SpotifyAudio {
     /// Must be called on the tokio runtime, which opening runs on.
     pub fn new(session: Option<&Session>, cache: Arc<SongCache>) -> Self {
         Self {
-            session: Mutex::new(session.cloned()),
+            session: watch::Sender::new(session.cloned()),
             runtime: tokio::runtime::Handle::current(),
             cache,
             given_out: Arc::default(),
@@ -88,14 +90,15 @@ impl SpotifyAudio {
     /// Songs open on `session` from now on; on none, signed out, they
     /// don't.
     pub fn set_session(&self, session: Option<&Session>) {
-        *lock(&self.session) = session.cloned();
+        // First, as downloads ask again the moment the session changes.
         lock(&self.given_out).clear();
+        self.session.send_replace(session.cloned());
     }
 }
 
 impl Source for SpotifyAudio {
     fn open(&self, uri: &SongUri) -> Result<Opened, OpenError> {
-        let session = lock(&self.session).clone().ok_or(OpenError::SignedOut)?;
+        let session = self.session.borrow().clone().ok_or(OpenError::SignedOut)?;
         self.runtime.block_on(self.open_on(&session, uri.as_str()))
     }
 }
@@ -329,7 +332,7 @@ impl SpotifyAudio {
             urls.sort_by_key(|url| given_out.iter().any(|h| h == host(url)));
         }
         let remote = Arc::new(Servers {
-            session: session.clone(),
+            session: self.session.subscribe(),
             urls,
             given_out: Arc::clone(&self.given_out),
         });
@@ -361,10 +364,11 @@ impl SpotifyAudio {
     }
 }
 
-/// The servers a Spotify file can be downloaded from, through the session's
-/// HTTP client.
+/// The servers a Spotify file can be downloaded from, through the HTTP
+/// client of the session there is when asked: one that dropped may have its
+/// connections on a network that's gone.
 struct Servers {
-    session: Session,
+    session: watch::Receiver<Option<Session>>,
     urls: Vec<String>,
     given_out: Arc<Mutex<Vec<String>>>,
 }
@@ -403,12 +407,16 @@ impl Servers {
         server: usize,
         range: Range<usize>,
     ) -> BoxFuture<'static, Result<hyper::Response<hyper::body::Incoming>, Fault>> {
-        let stream = self
-            .session
-            .spclient()
-            .stream_from_cdn(self.urls[server].as_str(), range.start, range.len());
+        let session = self.session.borrow().clone();
+        let stream = session.map(|session| {
+            session
+                .spclient()
+                .stream_from_cdn(self.urls[server].as_str(), range.start, range.len())
+        });
         async move {
-            let mut stream = stream.map_err(|e| Fault(e.to_string()))?;
+            let mut stream = stream
+                .ok_or_else(|| Fault("signed out".into()))?
+                .map_err(|e| Fault(e.to_string()))?;
             let response = stream
                 .next()
                 .await
@@ -459,6 +467,18 @@ impl Remote for Servers {
         if !given_out.contains(&host) {
             given_out.push(host);
         }
+    }
+
+    fn renewed(&self) -> BoxFuture<'static, ()> {
+        let mut session = self.session.clone();
+        session.mark_unchanged();
+        async move {
+            if session.changed().await.is_err() {
+                // The player is gone: there'll be no other.
+                std::future::pending().await
+            }
+        }
+        .boxed()
     }
 }
 

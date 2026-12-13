@@ -137,7 +137,9 @@ impl Player {
     }
 
     /// Opens `uri` ahead, for a load of it to start at once. `again`: even
-    /// if it's opened ahead already.
+    /// if it's opening already, as that may be stuck on a connection gone.
+    /// One already open is kept: it has what opening it took, and its
+    /// download goes on by itself.
     pub fn preload(&self, uri: &SongUri, again: bool) {
         self.send(Input::Preload {
             uri: uri.clone(),
@@ -323,12 +325,11 @@ impl Inner {
 
     fn preload(&mut self, uri: SongUri, again: bool) {
         let opened_ahead = match &self.preload {
-            Preload::Opening { uri: other, .. } | Preload::Ready { uri: other, .. } => {
-                *other == uri
-            }
+            Preload::Ready { uri: other, .. } => *other == uri,
+            Preload::Opening { uri: other, .. } => *other == uri && !again,
             Preload::None => false,
         };
-        if opened_ahead && !again {
+        if opened_ahead {
             return;
         }
         if let Preload::Ready { opened, .. } = std::mem::replace(&mut self.preload, Preload::None) {
@@ -759,6 +760,26 @@ mod tests {
         let heard = test.heard.lock().unwrap();
         assert_eq!((heard.starts, heard.stops), (1, 0));
         assert_eq!(heard.samples.len(), 44_100 / 2 * 2);
+    }
+
+    #[test]
+    fn a_song_open_ahead_is_kept_when_asked_for_again() {
+        let source = FakeSource::default()
+            .with("a", 300, 1000)
+            .with("b", 200, 2000);
+        let test = player(source, Duration::from_secs(10));
+        // Paused, so "b" is surely open before it's asked for again.
+        test.load("a", false, 0);
+        test.until(|e| matches!(e, Event::Paused { .. }));
+        test.player.preload(&"b".into(), false);
+        while test.source.opened.lock().unwrap().len() < 2 {
+            thread::sleep(Duration::from_millis(1));
+        }
+        thread::sleep(Duration::from_millis(100));
+        test.player.preload(&"b".into(), true);
+        let request = test.load("b", true, 0);
+        test.until(|e| matches!(e, Event::Ended { request: r, .. } if *r == request));
+        assert_eq!(*test.source.opened.lock().unwrap(), ["a", "b"]);
     }
 
     #[test]
