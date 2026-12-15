@@ -119,6 +119,32 @@ impl Library {
         id
     }
 
+    /// Copies a playlist into a new, plain one right after it, named
+    /// "… (copy)" (see [`Playlist::copy`]). None if there's no such
+    /// playlist.
+    pub fn duplicate(&mut self, id: PlaylistId) -> Option<PlaylistId> {
+        let at = self.playlists.iter().position(|list| list.id == id)?;
+        let original = &self.playlists[at];
+        let tracks: Vec<TrackRef> = (original.entries().iter())
+            .map(|entry| entry.track.clone())
+            .collect();
+        let name = self.copy_name(&original.name);
+        let entries = tracks.into_iter().map(|track| self.entry(track)).collect();
+        let copy_id = PlaylistId(self.next_playlist_id);
+        self.next_playlist_id += 1;
+        let copy = self.playlists[at].copy(copy_id, name, entries);
+        self.playlists.insert(at + 1, copy);
+        Some(copy_id)
+    }
+
+    /// A copy's name no playlist has yet: "Mix (copy)", "Mix (copy 2)"…
+    fn copy_name(&self, name: &str) -> String {
+        std::iter::once(format!("{name} (copy)"))
+            .chain((2..).map(|n| format!("{name} (copy {n})")))
+            .find(|copy| self.playlists.iter().all(|list| list.name != *copy))
+            .unwrap_or_default()
+    }
+
     /// Deletes a playlist. The last one leaves a new, empty Default in
     /// its place, with an ID of its own.
     pub fn delete(&mut self, id: PlaylistId) -> bool {

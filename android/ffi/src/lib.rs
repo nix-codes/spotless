@@ -891,6 +891,8 @@ mod tests {
                 | PlaylistsAction::UndoReorder
                 | PlaylistsAction::SetHeaders(..)
                 | PlaylistsAction::NewNamedPlaylist(..) => true,
+                // Not in the app yet.
+                PlaylistsAction::DuplicatePlaylist(..) => false,
             },
             Core::Sync(action) => match action {
                 SyncAction::SetSync(..)

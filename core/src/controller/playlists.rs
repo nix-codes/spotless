@@ -43,6 +43,13 @@ impl Controller {
                 self.insert_tracks(list, None, tracks);
                 return self.mark_unsaved();
             }
+            PlaylistsAction::DuplicatePlaylist(list) => {
+                let Some(copy) = library.duplicate(list) else {
+                    return;
+                };
+                state.viewed = copy;
+                return self.mark_unsaved();
+            }
             PlaylistsAction::ClosePlaylist(list) => {
                 let index = library.playlists().iter().position(|l| l.id == list);
                 let requests = state.transport.deleting(list);

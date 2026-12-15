@@ -133,6 +133,10 @@ pub enum PlaylistsAction {
     NewNamedPlaylist(String, Vec<TrackRef>),
     /// Deletes a playlist and its songs (never Default).
     ClosePlaylist(PlaylistId),
+    /// Copies a playlist into a new, local one right after it, "… (copy)",
+    /// and shows it: its songs, order and headers, not its position, Q
+    /// marks or sync.
+    DuplicatePlaylist(PlaylistId),
     RenamePlaylist(PlaylistId, String),
     /// Moves a tab to this index, counted after it is taken out.
     MovePlaylist(PlaylistId, usize),

@@ -240,6 +240,17 @@ impl Playlist {
         }
     }
 
+    /// A plain copy under a new ID and name, with `entries` (its songs, in
+    /// its order, with IDs of their own): its headers go with it, not its
+    /// cursor's place, Q marks or sync.
+    pub(super) fn copy(&self, id: PlaylistId, name: String, entries: Vec<Entry>) -> Self {
+        let mut copy = Self::new(id, name);
+        copy.sorted = self.sorted;
+        copy.headers_off = self.headers_off;
+        copy.append(entries);
+        copy
+    }
+
     /// Restores the invariants of a playlist read from disk: unique
     /// entries, a cursor on one of them, marks only on its entries.
     pub(super) fn repair(&mut self) {

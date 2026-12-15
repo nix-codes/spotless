@@ -576,6 +576,12 @@ fn tab(
                     new: true,
                 });
             }
+            if item(ui, "Duplicate", true)
+                .on_hover_text("Copies it into a new tab here: its songs, not its sync")
+                .clicked()
+            {
+                actions.push(PlaylistsAction::DuplicatePlaylist(list.id));
+            }
             if item(ui, "Close", true).clicked() {
                 close(inputs, actions);
             }

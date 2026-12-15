@@ -644,3 +644,21 @@ fn a_synced_playlist_takes_no_songs_not_from_spotify() {
 fn titles_of(ids: impl IntoIterator<Item = u64>) -> Vec<String> {
     tracks(ids).into_iter().map(|track| track.title).collect()
 }
+
+#[test]
+fn a_synced_playlist_s_duplicate_is_local() {
+    let mut rig = Rig::new("sync-duplicate");
+    let list = synced_gym(&mut rig);
+    rig.sent();
+    rig.controller.apply(PlaylistsAction::DuplicatePlaylist(list));
+    let state = rig.controller.state();
+    let copy = state.library.get(state.viewed).unwrap();
+    assert_eq!(copy.name, "Gym (copy)");
+    assert!(!copy.synced());
+    assert!(copy.entries().iter().all(|entry| entry.item.is_none()));
+    assert_eq!(titles(&rig, copy.id), titles(&rig, list));
+    assert!(state.library.get(list).unwrap().synced());
+    // Nothing for Spotify.
+    rig.controller.save();
+    assert!(jobs(&mut rig).is_empty());
+}

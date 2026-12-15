@@ -156,3 +156,60 @@ fn headers_are_each_playlists_own_and_survive_a_restart() {
     let read: Playlist = serde_json::from_value(saved).unwrap();
     assert!(!read.headers_on());
 }
+
+#[test]
+fn a_duplicate_is_a_plain_copy_right_after_its_tab_and_shown() {
+    let mut rig = Rig::new("duplicate");
+    rig.controller
+        .apply(BrowseAction::AddTracks(tracks([1, 2, 3])));
+    rig.controller.apply(PlaylistsAction::NewPlaylist);
+    let after = rig.controller.state().viewed;
+    let mix = PlaylistId::DEFAULT;
+    rig.controller.apply(PlaylistsAction::SelectPlaylist(mix));
+    rig.controller
+        .apply(PlaylistsAction::Reorder(mix, Order::ArtistAlbums));
+    rig.controller.apply(PlaylistsAction::SetHeaders(mix, false));
+    let library = &rig.controller.state().library;
+    let original = library.get(mix).unwrap();
+    let (second, third) = (original.entries()[1].id, original.entries()[2].id);
+    rig.controller
+        .apply(PlaylistsAction::ToggleMarks(vec![third]));
+    rig.controller.state.library.get_mut(mix).unwrap().set_cursor(second);
+
+    rig.controller
+        .apply(PlaylistsAction::DuplicatePlaylist(mix));
+    let state = rig.controller.state();
+    let copy = state.viewed;
+    let order: Vec<_> = state.library.playlists().iter().map(|l| l.id).collect();
+    assert_eq!(order, [mix, copy, after]);
+    let (original, duplicate) = (state.library.get(mix).unwrap(), state.library.get(copy).unwrap());
+    assert_eq!(duplicate.name, "Default (copy)");
+    assert_eq!(titles(&rig, copy), titles(&rig, mix));
+    // Songs of its own, its headers as they were, from the start, unmarked.
+    assert!(duplicate
+        .entries()
+        .iter()
+        .all(|entry| original.index_of(entry.id).is_none()));
+    assert!(!duplicate.headers_on());
+    assert_eq!(duplicate.song_runs(), original.song_runs());
+    assert_eq!(duplicate.cursor(), duplicate.first());
+    assert!(duplicate.play_next().is_empty());
+    // The original is as it was.
+    assert_eq!(original.cursor(), Some(second));
+    assert_eq!(original.play_next(), [third]);
+}
+
+#[test]
+fn a_second_duplicate_takes_the_next_free_name() {
+    let mut rig = Rig::new("duplicate-names");
+    let mix = PlaylistId::DEFAULT;
+    rig.controller
+        .apply(PlaylistsAction::DuplicatePlaylist(mix));
+    rig.controller
+        .apply(PlaylistsAction::DuplicatePlaylist(mix));
+    let names: Vec<_> = (rig.controller.state().library.playlists().iter())
+        .map(|list| list.name.as_str())
+        .collect();
+    // Each right after the original: the newest first.
+    assert_eq!(names, ["Default", "Default (copy 2)", "Default (copy)"]);
+}
