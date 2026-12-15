@@ -716,6 +716,11 @@ fn listed(rig: &mut Rig) {
 fn opened_gym(rig: &mut Rig) -> PlaylistId {
     ready(rig);
     listed(rig);
+    open_gym(rig)
+}
+
+/// "Gym" opened as a tab, whether YOUR SPOTIFY was read or not.
+fn open_gym(rig: &mut Rig) -> PlaylistId {
     rig.sent();
     rig.controller
         .apply(SyncAction::OpenAsTab(MINE.into(), "Gym".into()));
@@ -998,4 +1003,84 @@ fn songs_from_elsewhere_are_left_out_of_a_tab_on_spotify() {
         rig.controller.state().error.as_deref(),
         Some("Gym is on Spotify, which takes only its own songs.")
     );
+}
+
+#[test]
+fn removing_a_tab_from_spotify_deletes_its_playlist_and_keeps_the_tab() {
+    let mut rig = Rig::new("opened-remove");
+    // YOUR SPOTIFY not read: sent all the same.
+    ready(&mut rig);
+    let list = open_gym(&mut rig);
+    rig.sent();
+    rig.controller.apply(SyncAction::RemoveFromSpotify(list));
+    let (playlist, notice) = rig
+        .sent()
+        .into_iter()
+        .find_map(|c| match c {
+            Command::UnlistSpotifyPlaylist {
+                playlist, notice, ..
+            } => Some((playlist, notice)),
+            _ => None,
+        })
+        .expect("sent to Spotify");
+    assert_eq!(playlist, MINE);
+    assert_eq!(notice, "Deleted “Gym” on Spotify: its tab stays, only here.");
+    let unlisted = Unlisted {
+        playlist: MINE.into(),
+        name: "Gym".into(),
+        at: 0,
+        item: vec![1],
+        notice,
+    };
+    rig.tell(Event::SpotifyUnlisted {
+        result: Ok(unlisted.clone()),
+        undo: false,
+    });
+    assert_eq!(link(&rig, list), None);
+    assert_eq!(titles(&rig, list), ["Song 1", "Song 2"]);
+    rig.controller.apply(SpotifyListsAction::UndoSpotifyRemoval);
+    rig.tell(Event::SpotifyUnlisted {
+        result: Ok(unlisted),
+        undo: true,
+    });
+    assert_eq!(link(&rig, list).map(|link| link.kind), Some(LinkKind::Opened));
+}
+
+#[test]
+fn removing_from_spotify_takes_the_playlist_off_your_spotify_at_once() {
+    let mut rig = Rig::new("opened-remove-listed");
+    let list = opened_gym(&mut rig);
+    listed(&mut rig);
+    rig.sent();
+    rig.controller.apply(SyncAction::RemoveFromSpotify(list));
+    assert!(
+        rig.sent()
+            .iter()
+            .any(|c| matches!(c, Command::UnlistSpotifyPlaylist { playlist, .. } if playlist == MINE))
+    );
+    assert!(rig.controller.state().browse.spotify_playlist(MINE).is_none());
+}
+
+#[test]
+fn only_tabs_opened_from_spotify_and_by_their_account_are_removed() {
+    let mut rig = Rig::new("opened-remove-not");
+    let synced = synced_gym(&mut rig);
+    rig.sent();
+    rig.controller.apply(SyncAction::RemoveFromSpotify(synced));
+    assert!(rig.sent().is_empty());
+
+    let mut rig = Rig::new("opened-remove-other");
+    let list = opened_gym(&mut rig);
+    rig.tell(Event::Session(SessionState::Ready {
+        user: "someone".into(),
+    }));
+    rig.sent();
+    rig.controller.apply(SyncAction::RemoveFromSpotify(list));
+    assert!(
+        !rig.sent()
+            .iter()
+            .any(|c| matches!(c, Command::UnlistSpotifyPlaylist { .. }))
+    );
+    assert!(rig.controller.state().error.is_some());
+    assert!(link(&rig, list).is_some());
 }

@@ -64,6 +64,7 @@ impl Controller {
             SyncAction::DismissSyncNameTaken => self.state.sync_name_taken = None,
             SyncAction::OpenSynced(uri, name) => self.open_synced(uri, name),
             SyncAction::OpenAsTab(uri, name) => self.open_as_tab(uri, name),
+            SyncAction::RemoveFromSpotify(id) => self.remove_tab_from_spotify(id),
         }
     }
 
@@ -502,6 +503,39 @@ impl Controller {
         self.sync_if_due(id, false, true);
     }
 
+    /// Deletes the Spotify playlist of tab `id`, opened from the account's
+    /// playlists, as YOUR SPOTIFY does: the tab stays, as a local one, and
+    /// UNDO puts the playlist back and ties it again. Only the account
+    /// that opened it deletes it.
+    fn remove_tab_from_spotify(&mut self, id: PlaylistId) {
+        let Some(list) = self.state.library.get(id) else {
+            return;
+        };
+        let Some(link) = list.sync.as_ref().filter(|link| link.kind == LinkKind::Opened) else {
+            return;
+        };
+        let name = list.name.clone();
+        let uri = link.uri.clone();
+        let SessionState::Ready { user } = &self.state.session else {
+            self.state.error = Some("Sign in to remove a playlist from Spotify.".into());
+            return;
+        };
+        if *user != link.account {
+            self.state.error = Some(format!(
+                "“{name}” is on another account's Spotify: sign in to it to remove it."
+            ));
+            return;
+        }
+        if self.state.browse.unlistable(&uri) {
+            return self.unlist_spotify_playlist(uri);
+        }
+        self.send(Command::UnlistSpotifyPlaylist {
+            playlist: uri,
+            notice: opened_deleted(&name),
+            name,
+        });
+    }
+
     /// Spotify says playlist `id`'s playlist doesn't exist: a tab opened
     /// from the account's playlists stays, as a local one. A synced one
     /// waits for the Spotless folder's word, as always.
@@ -787,4 +821,9 @@ fn unavailable(uri: &str) -> TrackRef {
         source: None,
         in_album: None,
     }
+}
+
+/// What deleting the playlist of a tab opened from it says.
+pub(super) fn opened_deleted(name: &str) -> String {
+    format!("Deleted “{name}” on Spotify: its tab stays, only here.")
 }

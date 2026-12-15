@@ -115,7 +115,7 @@ pub fn draw(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions
         .retain(|&id| list.index_of(id).is_some());
     if inputs.renaming.is_none()
         && inputs.closing.is_none()
-        && inputs.unsyncing.is_none()
+        && inputs.untying.is_none()
         && inputs.spotify_pick.is_none()
         && view.sync_name_taken.is_none()
     {

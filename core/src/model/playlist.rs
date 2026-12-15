@@ -318,6 +318,14 @@ impl Playlist {
         self.sync.is_some()
     }
 
+    /// It was opened from one of the account's Spotify playlists, and is
+    /// kept the same as it (not one of the Spotless folder's).
+    pub fn on_spotify(&self) -> bool {
+        self.sync
+            .as_ref()
+            .is_some_and(|link| link.kind == super::sync::LinkKind::Opened)
+    }
+
     /// The Spotify playlist it's synced with, by URI, once made.
     #[cfg(feature = "probes")]
     pub fn synced_uri(&self) -> Option<&str> {

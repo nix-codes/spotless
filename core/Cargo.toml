@@ -101,6 +101,10 @@ name = "download_probe"
 required-features = ["probes"]
 
 [[example]]
+name = "opened_tabs"
+required-features = ["probes"]
+
+[[example]]
 name = "follow_probe"
 required-features = ["probes"]
 

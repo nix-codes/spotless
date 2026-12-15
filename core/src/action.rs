@@ -169,6 +169,9 @@ pub enum SyncAction {
     /// Opens one of the account's Spotify playlists as a tab, by URI and
     /// name, kept the same as it both ways; or shows it if it's open.
     OpenAsTab(String, String),
+    /// Deletes the Spotify playlist of a tab opened from the account's
+    /// playlists; the tab stays, as a local one, and UNDO puts it back.
+    RemoveFromSpotify(PlaylistId),
 }
 
 /// What shows below the player (PL, EQ, VIS) and how: the equaliser, the deck, the time.

@@ -114,7 +114,7 @@ impl Controller {
 
     /// Takes a Spotify playlist off YOUR SPOTIFY at once, the one beside
     /// it shown if it was, and out of the account's list.
-    fn unlist_spotify_playlist(&mut self, uri: String) {
+    pub(super) fn unlist_spotify_playlist(&mut self, uri: String) {
         let browse = &mut self.state.browse;
         if !matches!(self.state.session, SessionState::Ready { .. }) || !browse.unlistable(&uri) {
             return;
@@ -150,7 +150,7 @@ impl Controller {
             .and_then(|list| list.sync.as_ref())
             .is_some_and(|link| link.kind == LinkKind::Opened);
         let notice = match playlist.owner {
-            None if opened => format!("Deleted “{name}” on Spotify: its tab stays, only here."),
+            None if opened => super::sync::opened_deleted(&name),
             None if synced => format!("Deleted “{name}” on Spotify and every device."),
             None => format!("Deleted “{name}” on Spotify."),
             Some(_) => format!("Unfollowed “{name}”."),

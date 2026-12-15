@@ -138,7 +138,7 @@ pub fn global(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) 
     let ctx = ui.ctx();
     // A question waiting for an answer: the keys belong to it.
     let asking = inputs.closing.is_some()
-        || inputs.unsyncing.is_some()
+        || inputs.untying.is_some()
         || inputs.renaming.is_some()
         || inputs.spotify_pick.is_some();
     let free = !asking && !ctx.text_edit_focused();

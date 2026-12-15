@@ -222,6 +222,17 @@ pub fn sync_mark(painter: &Painter, c: egui::Pos2, color: Color32) {
     }
 }
 
+/// A small cloud about 10 px wide, centred on `c`: a tab on Spotify, kept
+/// the same as its playlist there. Our own mark, not Spotify's logo.
+pub fn spotify_mark(painter: &Painter, c: egui::Pos2, color: Color32) {
+    let c = c + egui::vec2(0.0, 0.8);
+    painter.circle_filled(pos2(c.x - 2.6, c.y + 0.6), 2.4, color);
+    painter.circle_filled(pos2(c.x + 0.4, c.y - 1.4), 3.2, color);
+    painter.circle_filled(pos2(c.x + 3.1, c.y + 0.9), 2.1, color);
+    let base = egui::Rect::from_min_max(pos2(c.x - 2.6, c.y + 0.6), pos2(c.x + 3.1, c.y + 3.0));
+    painter.rect_filled(base, 0.0, color);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

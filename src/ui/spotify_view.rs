@@ -73,7 +73,7 @@ pub fn draw(
         .max(1);
     if inputs.renaming.is_none()
         && inputs.closing.is_none()
-        && inputs.unsyncing.is_none()
+        && inputs.untying.is_none()
         && inputs.spotify_pick.is_none()
     {
         keyboard(ui, queue, selection, &mut keys, page, actions);
