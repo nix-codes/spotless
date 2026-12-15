@@ -166,6 +166,9 @@ pub enum SyncAction {
     /// Opens a playlist of the Spotless folder as a synced tab, by URI and
     /// name, or shows it if it's open.
     OpenSynced(String, String),
+    /// Opens one of the account's Spotify playlists as a tab, by URI and
+    /// name, kept the same as it both ways; or shows it if it's open.
+    OpenAsTab(String, String),
 }
 
 /// What shows below the player (PL, EQ, VIS) and how: the equaliser, the deck, the time.

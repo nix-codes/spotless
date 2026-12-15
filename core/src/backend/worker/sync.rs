@@ -11,13 +11,23 @@ impl Worker {
         match command {
             Command::Sync { list, job } => {
                 let sent = self.on_session(move |session| async move {
-                    let result = synced::sync(&session, job)
+                    let result = synced::sync_or_gone(&session, job)
                         .await
                         .map_err(|e| format!("{e:#}"));
-                    if let Err(error) = &result {
-                        log::warn!("unable to sync a playlist: {error}");
+                    match result {
+                        Ok(None) => Event::SyncGone { list },
+                        Ok(Some(done)) => Event::Synced {
+                            list,
+                            result: Ok(done),
+                        },
+                        Err(error) => {
+                            log::warn!("unable to sync a playlist: {error}");
+                            Event::Synced {
+                                list,
+                                result: Err(error),
+                            }
+                        }
                     }
-                    Event::Synced { list, result }
                 });
                 if !sent {
                     let result = Err("offline".to_string());

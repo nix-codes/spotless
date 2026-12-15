@@ -899,6 +899,8 @@ mod tests {
                 | SyncAction::ReplaceSynced(..)
                 | SyncAction::DismissSyncNameTaken
                 | SyncAction::OpenSynced(..) => true,
+                // Not in the app yet.
+                SyncAction::OpenAsTab(..) => false,
             },
             Core::View(action) => match action {
                 ViewAction::ToggleEqualiser

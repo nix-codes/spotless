@@ -32,11 +32,29 @@ impl ItemId {
     }
 }
 
+/// Which kind of tie to Spotify a playlist has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkKind {
+    /// Synced: its Spotify playlist is Spotless's own, in the Spotless
+    /// folder, and its description holds the position.
+    #[default]
+    Synced,
+    /// Opened from the account's playlists as a tab: one of the user's
+    /// own, whose description Spotless never touches, the position
+    /// staying on each device. Saved under a key of its own (`spotify`),
+    /// so that a Spotless older than it, not knowing the key, keeps the
+    /// tab as a plain one rather than take it for synced.
+    Opened,
+}
+
 /// What ties a playlist to its Spotify playlist.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
     /// The Spotify playlist's URI.
     pub uri: String,
+    /// Its kind: told by the key it's saved under, not saved in it.
+    #[serde(skip)]
+    pub kind: LinkKind,
     /// Its name when the songs were last the same here and there: a name
     /// changed since is this device's to send, else Spotify's to take.
     #[serde(default)]
@@ -53,10 +71,29 @@ pub struct Link {
     /// written again and an older one doesn't win.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
-    /// The account whose Spotless folder it was seen in: only that
-    /// account's word that it was deleted takes it away.
+    /// The account whose Spotless folder it was seen in (synced), or that
+    /// opened it (opened): only that account's word that it was deleted
+    /// takes it away.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
+}
+
+impl Link {
+    /// A link to playlist `uri`, opened as a tab by `account`.
+    pub fn opened(uri: String, name: String, account: String) -> Self {
+        Self {
+            uri,
+            kind: LinkKind::Opened,
+            name,
+            account,
+            ..Self::default()
+        }
+    }
+
+    /// Its description holds the position: a synced one's.
+    pub fn keeps_position(&self) -> bool {
+        self.kind == LinkKind::Synced
+    }
 }
 
 /// Where a synced playlist is up to, as its description holds it.

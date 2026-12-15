@@ -365,6 +365,11 @@ pub(crate) enum Event {
     },
     /// The outputs to choose from; None when they can't be listed.
     Outputs(Option<Vec<Output>>),
+    /// A playlist on Spotify wasn't synced: Spotify says it doesn't
+    /// exist.
+    SyncGone {
+        list: PlaylistId,
+    },
     /// A synced playlist synced, or not.
     Synced {
         list: PlaylistId,

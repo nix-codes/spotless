@@ -431,6 +431,29 @@ pub async fn folder_with_deleted(session: &Session, linked: &[String]) -> Result
     Ok(Folder { lists, deleted })
 }
 
+/// Syncs as [`sync`] does, or answers None when the playlist is gone:
+/// when reading it fails, Spotify is asked whether it was deleted
+/// ([`is_deleted`]).
+pub async fn sync_or_gone(session: &Session, job: Job) -> Result<Option<Done>> {
+    let uri = job.uri.clone();
+    match sync(session, job).await {
+        Ok(done) => Ok(Some(done)),
+        Err(error) if says_not_found(&error) => match is_deleted(session, &uri).await {
+            Ok(true) => Ok(None),
+            _ => Err(error),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether this error is Spotify's "404 Not Found".
+fn says_not_found(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<librespot_core::Error>())
+        .any(not_found)
+}
+
 /// Whether Spotify says this playlist doesn't exist: only its "404 Not
 /// Found", twice a few seconds apart, says so. Any other answer, an
 /// error too, says it may still be there.

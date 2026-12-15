@@ -213,8 +213,9 @@ pub struct Playlist {
     /// The Q marks, in the order they play.
     #[serde(default)]
     play_next: Vec<EntryId>,
-    /// Synced: kept on Spotify too, in this playlist.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Kept on Spotify too, in this playlist: synced, or opened as a tab
+    /// (saved as `sync` or `spotify`, by its kind).
+    #[serde(flatten, with = "link_key")]
     pub(crate) sync: Option<Link>,
     /// What the last sort left its songs grouped by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,6 +223,49 @@ pub struct Playlist {
     /// Its headers are switched off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     headers_off: bool,
+}
+
+/// A playlist's link, saved under a key of its kind's (see
+/// [`LinkKind::Opened`]).
+mod link_key {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::model::sync::{Link, LinkKind};
+
+    #[derive(Serialize)]
+    enum Saving<'a> {
+        #[serde(rename = "sync")]
+        Synced(&'a Link),
+        #[serde(rename = "spotify")]
+        Opened(&'a Link),
+    }
+
+    #[derive(Deserialize)]
+    enum Saved {
+        #[serde(rename = "sync")]
+        Synced(Link),
+        #[serde(rename = "spotify")]
+        Opened(Link),
+    }
+
+    pub fn serialize<S: Serializer>(link: &Option<Link>, serializer: S) -> Result<S::Ok, S::Error> {
+        link.as_ref()
+            .map(|link| match link.kind {
+                LinkKind::Synced => Saving::Synced(link),
+                LinkKind::Opened => Saving::Opened(link),
+            })
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Link>, D::Error> {
+        Ok(Option::<Saved>::deserialize(deserializer)?.map(|saved| match saved {
+            Saved::Synced(link) => link,
+            Saved::Opened(link) => Link {
+                kind: LinkKind::Opened,
+                ..link
+            },
+        }))
+    }
 }
 
 impl Playlist {
@@ -546,6 +590,37 @@ pub(crate) mod tests {
 
     pub fn ids(list: &Playlist) -> Vec<u64> {
         list.entries().iter().map(|entry| entry.id.0).collect()
+    }
+
+    #[test]
+    fn a_link_is_saved_under_its_kinds_key() {
+        use crate::model::sync::LinkKind;
+        let mut list = list(1);
+        let saved = serde_json::to_value(&list).unwrap();
+        assert!(saved.get("sync").is_none() && saved.get("spotify").is_none());
+        assert_eq!(serde_json::from_value::<Playlist>(saved).unwrap().sync, None);
+
+        list.sync = Some(Link {
+            uri: "spotify:playlist:a".into(),
+            ..Link::default()
+        });
+        let saved = serde_json::to_value(&list).unwrap();
+        assert_eq!(saved["sync"]["uri"], "spotify:playlist:a");
+        assert!(saved.get("spotify").is_none());
+        let read: Playlist = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.sync.unwrap().kind, LinkKind::Synced);
+
+        list.sync = Some(Link::opened(
+            "spotify:playlist:b".into(),
+            "B".into(),
+            "me".into(),
+        ));
+        let saved = serde_json::to_value(&list).unwrap();
+        assert_eq!(saved["spotify"]["uri"], "spotify:playlist:b");
+        assert!(saved.get("sync").is_none());
+        let read: Playlist = serde_json::from_value(saved).unwrap();
+        assert_eq!(read.sync, list.sync);
+        assert_eq!(read.sync.unwrap().kind, LinkKind::Opened);
     }
 
     #[test]

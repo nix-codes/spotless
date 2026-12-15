@@ -8,6 +8,7 @@ use crate::backend::{Command, SessionState};
 use crate::browse::{Loadable, Page, Removal, Undo, Unlisted};
 use crate::model::TrackRef;
 use crate::model::catalog::{Place, SpotifyPlaylist, SpotifyTarget};
+use crate::model::sync::LinkKind;
 use crate::spotify::catalog::LIKED_SONGS;
 
 impl Controller {
@@ -145,7 +146,11 @@ impl Controller {
         }
         let name = playlist.name;
         let synced = self.state.library.synced_seen.contains(&uri);
+        let opened = (self.state.library.synced(&uri))
+            .and_then(|list| list.sync.as_ref())
+            .is_some_and(|link| link.kind == LinkKind::Opened);
         let notice = match playlist.owner {
+            None if opened => format!("Deleted “{name}” on Spotify: its tab stays, only here."),
             None if synced => format!("Deleted “{name}” on Spotify and every device."),
             None => format!("Deleted “{name}” on Spotify."),
             Some(_) => format!("Unfollowed “{name}”."),
@@ -164,16 +169,21 @@ impl Controller {
         match result {
             Ok(unlisted) if undo => {
                 self.state.notice = Some(format!("Put “{}” back.", unlisted.name));
+                self.relink(&unlisted.playlist);
             }
             Ok(unlisted) if self.desynced.remove(&unlisted.playlist) => {
                 self.state.notice = Some(unlisted.notice);
             }
             Ok(unlisted) => {
                 self.state.notice = Some(unlisted.notice.clone());
-                // A synced one open here closes: it's gone everywhere.
+                // A synced one open here closes: it's gone everywhere. One
+                // opened as a tab stays, as a local one.
                 if let Some(list) = self.state.library.synced(&unlisted.playlist) {
                     let id = list.id;
-                    self.apply(PlaylistsAction::ClosePlaylist(id));
+                    match list.sync.as_ref().map(|link| link.kind) {
+                        Some(LinkKind::Opened) => self.unlink_opened(id),
+                        _ => self.apply(PlaylistsAction::ClosePlaylist(id)),
+                    }
                 }
                 self.state.browse.undo = Some(Undo::Playlist(unlisted));
                 self.state.reorder_undo = None;

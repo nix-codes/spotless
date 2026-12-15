@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::Controller;
 use crate::action::{PlaylistsAction, SyncAction};
 use crate::backend::{Command, SessionState};
-use crate::model::sync::{EPOCH, ItemId, Link, Position, merge};
+use crate::model::sync::{EPOCH, ItemId, Link, LinkKind, Position, merge};
 use crate::model::{AlbumRef, Entry, EntryId, PlaylistId, TrackRef};
 use crate::playback::engine::Status;
 use crate::spotify::synced::{Changed, Done, Folder, Job};
@@ -45,6 +45,16 @@ pub(super) struct Syncing {
     pub(super) moved: Option<(Position, Instant)>,
 }
 
+/// A tab opened from the account's playlists, made local as its playlist
+/// was deleted from Browse: tied again should UNDO put it back.
+#[derive(Debug)]
+pub(super) struct Unlinked {
+    list: PlaylistId,
+    link: Link,
+    /// Its songs' Spotify IDs then.
+    items: Vec<(EntryId, ItemId)>,
+}
+
 impl Controller {
     /// Syncs a playlist or stops, and opens the Spotless folder's.
     pub(super) fn apply_sync(&mut self, action: SyncAction) {
@@ -53,6 +63,7 @@ impl Controller {
             SyncAction::ReplaceSynced(list) => self.set_sync(list, true, true),
             SyncAction::DismissSyncNameTaken => self.state.sync_name_taken = None,
             SyncAction::OpenSynced(uri, name) => self.open_synced(uri, name),
+            SyncAction::OpenAsTab(uri, name) => self.open_as_tab(uri, name),
         }
     }
 
@@ -156,6 +167,9 @@ impl Controller {
             .and_then(|syncing| syncing.moved.take());
         let list = self.state.library.get(id)?;
         let link = list.sync.as_ref()?;
+        if !link.keeps_position() {
+            return None;
+        }
         // Not before Spotify's has been read: until then it isn't where
         // the playlist is up to, but where an empty tab is.
         if link.revision.is_empty() {
@@ -301,7 +315,7 @@ impl Controller {
         link.revision = ItemId::from_bytes(&done.remote.revision).0;
 
         // The position: Spotify's, if newer, unless it plays here.
-        if let Some(theirs) = done.position {
+        if let Some(theirs) = done.position.filter(|_| link.keeps_position()) {
             let newer = link
                 .position
                 .as_ref()
@@ -345,7 +359,7 @@ impl Controller {
     pub(super) fn sync_on_connect(&mut self) {
         let linked = (self.state.library.playlists().iter())
             .filter_map(|list| list.sync.as_ref())
-            .filter(|link| !link.uri.is_empty())
+            .filter(|link| link.kind == LinkKind::Synced && !link.uri.is_empty())
             .map(|link| link.uri.clone())
             .collect();
         self.send(Command::SyncFolder { linked });
@@ -450,6 +464,115 @@ impl Controller {
         self.sync_if_due(id, false, true);
     }
 
+    /// Opens one of the account's Spotify playlists as a tab, last, kept
+    /// the same as it both ways; or shows it if it's open. One of the
+    /// Spotless folder's opens synced, as it always did. Followed ones
+    /// aren't opened: they can't be changed.
+    pub(super) fn open_as_tab(&mut self, uri: String, name: String) {
+        if let Some(list) = self.state.library.synced(&uri) {
+            self.state.viewed = list.id;
+            return;
+        }
+        if self.state.library.synced_seen.contains(&uri) {
+            return self.open_synced(uri, name);
+        }
+        if !uri.starts_with("spotify:playlist:") {
+            return;
+        }
+        let SessionState::Ready { user } = &self.state.session else {
+            self.state.error = Some("Sign in to open a Spotify playlist as a tab.".into());
+            return;
+        };
+        let followed = self.state.browse.spotify_playlist(&uri);
+        if followed.is_some_and(|playlist| playlist.owner.is_some()) {
+            self.state.error = Some(format!(
+                "“{name}” is someone else's playlist, so it can't be opened as a tab."
+            ));
+            return;
+        }
+        let link = Link::opened(uri, name.clone(), user.clone());
+        let library = &mut self.state.library;
+        let id = library.create(name);
+        if let Some(list) = library.get_mut(id) {
+            list.sync = Some(link);
+        }
+        self.state.sync.insert(id, SyncStatus::Waiting);
+        self.state.viewed = id;
+        self.mark_unsaved();
+        self.sync_if_due(id, false, true);
+    }
+
+    /// Spotify says playlist `id`'s playlist doesn't exist: a tab opened
+    /// from the account's playlists stays, as a local one. A synced one
+    /// waits for the Spotless folder's word, as always.
+    pub(super) fn sync_gone(&mut self, id: PlaylistId) {
+        let syncing = self.syncing.entry(id).or_default();
+        syncing.in_flight = false;
+        syncing.again = false;
+        let Some(link) = self.state.library.get(id).and_then(|list| list.sync.as_ref()) else {
+            return;
+        };
+        let theirs = matches!(&self.state.session, SessionState::Ready { user } if *user == link.account);
+        if link.kind != LinkKind::Opened || !theirs {
+            let error = "Spotify says there's no such playlist.".to_string();
+            self.state.sync.insert(id, SyncStatus::Failed(error));
+            return;
+        }
+        let name = self.state.library.get(id).map(|list| list.name.clone());
+        self.unsync(id);
+        self.state.notice = Some(format!(
+            "“{}” was deleted on Spotify, so it's only here now.",
+            name.unwrap_or_default()
+        ));
+    }
+
+    /// Playlist `id`, opened from the account's playlists, stays here as
+    /// it is, its playlist deleted from Browse: kept to tie it again
+    /// should UNDO put the playlist back.
+    pub(super) fn unlink_opened(&mut self, id: PlaylistId) {
+        let Some(list) = self.state.library.get(id) else {
+            return;
+        };
+        let Some(link) = list.sync.clone() else {
+            return;
+        };
+        let items = (list.entries().iter())
+            .filter_map(|entry| Some((entry.id, entry.item.clone()?)))
+            .collect();
+        self.unsync(id);
+        self.unlinked = Some(Unlinked {
+            list: id,
+            link,
+            items,
+        });
+    }
+
+    /// Playlist `uri` was put back (UNDO): the tab made local as it was
+    /// deleted is tied to it again, if it's still there, not opened again
+    /// meanwhile, and has only Spotify's songs.
+    pub(super) fn relink(&mut self, uri: &str) {
+        let Some(unlinked) = self.unlinked.take_if(|unlinked| unlinked.link.uri == uri) else {
+            return;
+        };
+        let library = &mut self.state.library;
+        if library.synced(uri).is_some() {
+            return;
+        }
+        let Some(list) = library.get_mut(unlinked.list) else {
+            return;
+        };
+        let others = (list.entries().iter()).any(|entry| !entry.track.uri.is_spotify());
+        if list.sync.is_some() || others {
+            return;
+        }
+        list.set_items(&unlinked.items);
+        list.sync = Some(unlinked.link);
+        let id = unlinked.list;
+        self.state.sync.insert(id, SyncStatus::Waiting);
+        self.mark_unsaved();
+        self.sync_if_due(id, false, true);
+    }
+
     /// The songs of `tracks` playlist `id` takes, and how many it leaves
     /// out: a synced playlist takes only Spotify's songs, as Spotify does.
     /// Says why when it takes none.
@@ -470,8 +593,12 @@ impl Controller {
             .filter(|track| track.uri.is_spotify())
             .collect();
         if taken.is_empty() && count > 0 {
+            let kept = match list.sync.as_ref().map(|link| link.kind) {
+                Some(LinkKind::Opened) => "is on Spotify",
+                _ => "is synced with Spotify",
+            };
             self.state.error = Some(format!(
-                "{} is synced with Spotify, which takes only its own songs.",
+                "{} {kept}, which takes only its own songs.",
                 list.name
             ));
         }
@@ -496,6 +623,10 @@ impl Controller {
             return;
         };
         if on == list.sync.is_some() {
+            return;
+        }
+        // Not one of Spotless's own to delete: only closing it is.
+        if list.sync.as_ref().is_some_and(|link| !link.keeps_position()) {
             return;
         }
         let signed_in = matches!(self.state.session, SessionState::Ready { .. });

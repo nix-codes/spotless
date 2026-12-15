@@ -96,6 +96,9 @@ pub struct Controller {
     /// Spotify playlists of playlists no longer synced, being deleted:
     /// UNDO doesn't offer to put those back.
     desynced: HashSet<String>,
+    /// The tab made local as its playlist was deleted from Browse, for
+    /// UNDO.
+    unlinked: Option<sync::Unlinked>,
 }
 
 impl Controller {
@@ -262,6 +265,7 @@ impl Controller {
             pending_batches: Vec::new(),
             finding: Vec::new(),
             desynced: HashSet::new(),
+            unlinked: None,
             last_find: 0,
             recordings_asked: 0,
             loved_told: Loved::default(),
@@ -366,6 +370,7 @@ impl Controller {
                     result,
                 } => self.copied_to_spotify(target, songs, result),
                 Event::Synced { list, result } => self.synced(list, result),
+                Event::SyncGone { list } => self.sync_gone(list),
                 Event::SyncCreated { list, result } => self.sync_created(list, result),
                 Event::SyncNameTaken { list } => self.sync_name_taken(list),
                 Event::SyncFolder(result) => self.sync_folder_read(result),
