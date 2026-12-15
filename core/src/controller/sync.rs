@@ -450,25 +450,46 @@ impl Controller {
         self.sync_if_due(id, false, true);
     }
 
+    /// The songs of `tracks` playlist `id` takes, and how many it leaves
+    /// out: a synced playlist takes only Spotify's songs, as Spotify does.
+    /// Says why when it takes none.
+    pub(super) fn takes_songs(
+        &mut self,
+        id: PlaylistId,
+        tracks: Vec<TrackRef>,
+    ) -> (Vec<TrackRef>, usize) {
+        let Some(list) = self.state.library.get(id) else {
+            return (tracks, 0);
+        };
+        if list.sync.is_none() {
+            return (tracks, 0);
+        }
+        let count = tracks.len();
+        let taken: Vec<_> = tracks
+            .into_iter()
+            .filter(|track| track.uri.is_spotify())
+            .collect();
+        if taken.is_empty() && count > 0 {
+            self.state.error = Some(format!(
+                "{} is synced with Spotify, which takes only its own songs.",
+                list.name
+            ));
+        }
+        let left_out = count - taken.len();
+        (taken, left_out)
+    }
+
+    /// Whether playlist `id` takes `track`.
+    pub(super) fn takes_song(&self, id: PlaylistId, track: &TrackRef) -> bool {
+        self.state
+            .library
+            .get(id)
+            .is_none_or(|list| list.sync.is_none() || track.uri.is_spotify())
+    }
+
     /// Starts syncing playlist `id`, or stops. Started, it makes no
     /// playlist when the Spotless folder has one by its name, unless told
     /// to `replace` it.
-    /// Whether `tracks` can go into playlist `id`: a synced playlist takes
-    /// only Spotify's songs, as Spotify does. Says why not.
-    pub(super) fn takes_songs(&mut self, id: PlaylistId, tracks: &[TrackRef]) -> bool {
-        let Some(list) = self.state.library.get(id) else {
-            return true;
-        };
-        if list.sync.is_none() || tracks.iter().all(|track| track.uri.is_spotify()) {
-            return true;
-        }
-        self.state.error = Some(format!(
-            "{} is synced with Spotify, which takes only its own songs.",
-            list.name
-        ));
-        false
-    }
-
     pub(super) fn set_sync(&mut self, id: PlaylistId, on: bool, replace: bool) {
         self.state.sync_name_taken = None;
         let Some(list) = self.state.library.get(id) else {

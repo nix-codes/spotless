@@ -624,21 +624,52 @@ fn a_playlist_with_songs_not_from_spotify_isnt_synced() {
 }
 
 #[test]
-fn a_synced_playlist_takes_no_songs_not_from_spotify() {
+fn a_synced_playlist_takes_only_the_songs_from_spotify() {
     let mut rig = Rig::new("sync-takes-spotify");
     let list = synced_gym(&mut rig);
     let mut songs = tracks([3]);
     songs.push(not_spotify(4));
+    songs.extend(tracks([5]));
+    songs.push(not_spotify(6));
     rig.controller.apply(PlaylistsAction::CopyTo(list, songs));
+    assert_eq!(titles(&rig, list), titles_of([1, 2, 3, 5]));
+    let notice = rig.controller.state().notice.clone().unwrap();
+    assert_eq!(notice, "Added 2 songs to Gym, leaving out 2 not from Spotify");
+    // None from Spotify: nothing added, and why.
+    rig.controller
+        .apply(PlaylistsAction::CopyTo(list, vec![not_spotify(7)]));
     rig.controller.apply(BrowseAction::SetTarget(list));
     rig.controller
-        .apply(PlaybackAction::PlayNow(not_spotify(5)));
-    assert_eq!(titles(&rig, list), titles_of([1, 2]));
+        .apply(PlaybackAction::PlayNow(not_spotify(8)));
+    assert_eq!(titles(&rig, list), titles_of([1, 2, 3, 5]));
     let error = rig.controller.state().error.clone().unwrap();
     assert!(error.contains("synced with Spotify"), "{error}");
-    // Spotify's own songs still go in.
-    rig.controller.apply(PlaylistsAction::CopyTo(list, tracks([3])));
+}
+
+#[test]
+fn songs_a_synced_playlist_leaves_out_stay_where_they_were() {
+    let mut rig = Rig::new("sync-move-spotify");
+    let list = synced_gym(&mut rig);
+    let mut songs = tracks([3]);
+    songs.push(not_spotify(4));
+    rig.controller.apply(PlaylistsAction::NewPlaylistWith(songs));
+    let from = rig.controller.state().viewed;
+    let rows: Vec<_> = rig.controller.state().library.get(from).unwrap()
+        .entries()
+        .iter()
+        .map(|entry| entry.id)
+        .collect();
+    rig.controller
+        .apply(PlaylistsAction::MoveTo(from, list, rows.clone()));
     assert_eq!(titles(&rig, list), titles_of([1, 2, 3]));
+    assert_eq!(titles(&rig, from), vec![not_spotify(4).title]);
+    let notice = rig.controller.state().notice.clone().unwrap();
+    assert_eq!(notice, "Moved 1 song to Gym, leaving out 1 not from Spotify");
+    // None of them taken: none moved.
+    rig.controller
+        .apply(PlaylistsAction::MoveTo(from, list, vec![rows[1]]));
+    assert_eq!(titles(&rig, from), vec![not_spotify(4).title]);
+    assert!(rig.controller.state().error.is_some());
 }
 
 fn titles_of(ids: impl IntoIterator<Item = u64>) -> Vec<String> {

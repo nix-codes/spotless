@@ -164,7 +164,8 @@ impl Controller {
         if playlist == PlaylistId::SPOTIFY {
             return self.queue_tracks(tracks);
         }
-        if !self.takes_songs(playlist, &tracks) {
+        let (tracks, left_out) = self.takes_songs(playlist, tracks);
+        if tracks.is_empty() {
             return false;
         }
         let state = &mut self.state;
@@ -180,7 +181,7 @@ impl Controller {
         state.notice = Some(match ids.len() {
             1 => format!("Added 1 song to {}", list.name),
             n => format!("Added {n} songs to {}", list.name),
-        });
+        } + &leaving_out(left_out));
         state.browse.flash(ids);
         let requests = state.transport.edited(&mut state.library, playlist);
         self.carry_out(requests);
@@ -204,8 +205,14 @@ impl Controller {
             .filter_map(|&id| list.get(id))
             .map(|entry| entry.track.clone())
             .collect();
-        let count = tracks.len();
-        if count == 0 || !self.insert_tracks(to, None, tracks) {
+        // What `to` leaves out stays where it is.
+        let entries: Vec<EntryId> = entries
+            .into_iter()
+            .filter(|&id| list.get(id).is_some_and(|entry| self.takes_song(to, &entry.track)))
+            .collect();
+        let all = tracks.len();
+        let count = entries.len();
+        if all == 0 || !self.insert_tracks(to, None, tracks) {
             return;
         }
         let state = &mut self.state;
@@ -219,7 +226,7 @@ impl Controller {
         state.notice = Some(match count {
             1 => format!("Moved 1 song to {name}"),
             n => format!("Moved {n} songs to {name}"),
-        });
+        } + &leaving_out(all - count));
         let requests = state.transport.edited(&mut state.library, from);
         self.carry_out(requests);
     }
@@ -250,5 +257,14 @@ impl Controller {
             });
         }
         self.apply_playlists(PlaylistsAction::Remove(PlaylistId::SPOTIFY, rows));
+    }
+}
+
+/// The end of a notice for songs a synced playlist left out, if any.
+fn leaving_out(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => ", leaving out 1 not from Spotify".into(),
+        n => format!(", leaving out {n} not from Spotify"),
     }
 }
