@@ -92,11 +92,8 @@ pub struct Controller {
     /// When the queue was last seeked: its position is shown at once, and
     /// reports from before the seek reached Spotify are kept from undoing it.
     spotify_seeked: Option<Instant>,
-    /// The synced playlists' syncs.
+    /// The syncs of the playlists on Spotify.
     syncing: HashMap<PlaylistId, sync::Syncing>,
-    /// Spotify playlists of playlists no longer synced, being deleted:
-    /// UNDO doesn't offer to put those back.
-    desynced: HashSet<String>,
     /// The tab made local as its playlist was deleted from Browse, for
     /// UNDO.
     unlinked: Option<sync::Unlinked>,
@@ -264,13 +261,11 @@ impl Controller {
                 spotify_starting: None,
                 spotify_owns: false,
                 sync: HashMap::new(),
-                sync_name_taken: None,
             },
             unsaved: None,
             pending_adds: Vec::new(),
             pending_batches: Vec::new(),
             finding: Vec::new(),
-            desynced: HashSet::new(),
             unlinked: None,
             ticking: HashSet::new(),
             unticking: HashSet::new(),
@@ -379,10 +374,7 @@ impl Controller {
                 } => self.copied_to_spotify(target, songs, result),
                 Event::Synced { list, result } => self.synced(list, result),
                 Event::SyncGone { list } => self.sync_gone(list),
-                Event::SyncCreated { list, result } => self.sync_created(list, result),
-                Event::SyncNameTaken { list } => self.sync_name_taken(list),
                 Event::PutOnSpotify { list, result } => self.put_on_spotify_done(list, result),
-                Event::SyncFolder(result) => self.sync_folder_read(result),
                 Event::Ticked { list, result } => self.ticked(list, result),
                 Event::Unticked(result) => self.unticked(result),
                 Event::MetaFolder(result) => self.meta_folder_read(result),

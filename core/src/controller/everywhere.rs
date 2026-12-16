@@ -12,7 +12,7 @@ use super::sync::SyncStatus;
 use crate::action::PlaylistsAction;
 use crate::backend::{Command, SessionState};
 use crate::model::PlaylistId;
-use crate::model::sync::{Link, LinkKind};
+use crate::model::sync::Link;
 use crate::spotify::everywhere::Metas;
 
 impl Controller {
@@ -23,9 +23,7 @@ impl Controller {
             return;
         };
         // Still being put on Spotify: nothing there yet.
-        let Some(link) = (list.sync.as_ref())
-            .filter(|link| link.kind == LinkKind::Opened && !link.uri.is_empty())
-        else {
+        let Some(link) = list.sync.as_ref().filter(|link| !link.uri.is_empty()) else {
             return;
         };
         if on == link.meta.is_some() {
@@ -163,6 +161,7 @@ impl Controller {
     /// Takes in the [spotless-sync] folder: a playlist on all devices not
     /// known here opens as a tab, one open here is ticked, and one taken
     /// off them closes if it opened by itself (else it stays, unticked).
+    /// One that was synced, closed here then, stays closed.
     /// Only for the account that opened the tab; only Spotify's word that
     /// a metadata playlist was deleted takes one off.
     pub(super) fn meta_folder_read(&mut self, result: Result<Metas, String>) {
@@ -178,7 +177,7 @@ impl Controller {
             return;
         };
         let user = user.clone();
-        let ours = |link: &Link| link.kind == LinkKind::Opened && link.account == user;
+        let ours = |link: &Link| link.account == user;
         for (meta, real) in lists {
             if self.unticking.contains(&real) {
                 continue;
@@ -198,7 +197,11 @@ impl Controller {
                     self.mark_unsaved();
                     self.sync_if_due(id, false, true);
                 }
-                None if !library.everywhere_seen.contains(&meta) => {
+                // Closed here while it was synced: it stays closed as
+                // another device moves it.
+                None if !library.everywhere_seen.contains(&meta)
+                    && !library.synced_before.contains(&real) =>
+                {
                     self.open_everywhere(meta, real, user.clone());
                 }
                 None => {}

@@ -161,10 +161,6 @@ name = "spotify_code_probe"
 required-features = ["probes"]
 
 [[example]]
-name = "sync_devices"
-required-features = ["probes"]
-
-[[example]]
 name = "sync_probe"
 required-features = ["probes"]
 

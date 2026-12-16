@@ -86,14 +86,7 @@ impl Controller {
             }
             PlaylistsAction::RenamePlaylist(list, name) => {
                 library.rename(list, &name);
-                let to_sync = state.sync_name_taken == Some(list);
-                self.mark_unsaved();
-                // Renamed for want of a name free in the Spotless folder:
-                // synced now, or asked again.
-                if to_sync {
-                    self.set_sync(list, true, false);
-                }
-                return;
+                return self.mark_unsaved();
             }
             PlaylistsAction::MovePlaylist(list, index) => {
                 library.move_playlist(list, index);

@@ -1,7 +1,6 @@
-//! Synced playlists' Spotify side (see `model::sync`): private playlists
-//! in a "Spotless" folder of the account's list, read with their songs'
-//! IDs, changed a few edits at a time on the revision they were read at,
-//! and followed as Spotify tells of changes.
+//! Playlists on Spotify, Spotify's side (see `model::sync`): read with
+//! their songs' IDs, changed a few edits at a time on the revision they
+//! were read at, and followed as Spotify tells of changes.
 
 use anyhow::{Context, Result, bail};
 use futures_util::{Stream, StreamExt};
@@ -18,9 +17,6 @@ use super::catalog;
 use super::playlists::{self, now_ms, post, post_rootlist};
 use crate::model::sync::{Change, ItemId, Position, Slot, changes, merge};
 use crate::model::{EntryId, TrackRef};
-
-/// The folder synced playlists are kept in.
-pub const FOLDER: &str = "Spotless";
 
 /// The folder of the metadata playlists of those on all devices.
 pub const META_FOLDER: &str = "[spotless-sync]";
@@ -208,8 +204,8 @@ pub struct Job {
     pub rename: Option<String>,
     /// A position to write, unless Spotify's is newer or says the same.
     pub position: Option<Position>,
-    /// Where the position is kept, if not in the playlist's own
-    /// description: its metadata playlist, on all devices.
+    /// Where the position is kept: its metadata playlist, on all devices.
+    /// None: it isn't kept.
     pub meta: Option<String>,
 }
 
@@ -223,7 +219,7 @@ pub struct Done {
     /// The songs it has that this device didn't, by ID (None: Spotify
     /// doesn't know the track any more).
     pub tracks: Vec<(ItemId, Option<TrackRef>)>,
-    /// The position its description holds, if any.
+    /// The position its metadata playlist's description holds, if any.
     pub position: Option<Position>,
 }
 
@@ -296,17 +292,13 @@ pub async fn sync(session: &Session, job: Job) -> Result<Done> {
         },
         None => None,
     };
-    let theirs = match (&job.meta, &meta) {
-        (None, _) => Position::from_description(&remote.description),
-        (Some(_), meta) => (meta.as_ref()).and_then(|meta| Position::from_description(&meta.description)),
-    };
+    let theirs = (meta.as_ref()).and_then(|meta| Position::from_description(&meta.description));
     let mut position_after = theirs.clone();
     if let Some(position) = job.position {
         let newer = theirs.as_ref().is_none_or(|theirs| {
             position.saved_at > theirs.saved_at && !position.same_song(theirs)
         });
         match (&job.meta, &meta) {
-            (None, _) if newer => edits.push(Edit::Describe(position.encode())),
             (Some(uri), Some(meta)) if newer => {
                 let describe = [Edit::Describe(position.describe())];
                 match self::edit(session, uri, meta.revision.clone(), &describe).await {
@@ -396,75 +388,16 @@ pub async fn sync(session: &Session, job: Job) -> Result<Done> {
             }
         }
     }
-    let position = match job.meta {
-        None => Position::from_description(&after.description),
-        Some(_) => position_after,
-    };
     Ok(Done {
         remote: after,
         sent,
         tracks,
-        position,
+        position: position_after,
     })
-}
-
-/// The playlists in the Spotless folder, by URI and name, in order; None
-/// when the account's list has no Spotless folder.
-pub async fn folder(session: &Session) -> Result<Option<Vec<(String, String)>>> {
-    let root = rootlist(session).await?;
-    let Some((start, end)) = find_folder(&root, FOLDER) else {
-        return Ok(None);
-    };
-    let items = &root.contents.items;
-    let metas = &root.contents.meta_items;
-    Ok(Some(
-        (start + 1..end)
-            .filter(|&i| items[i].uri().starts_with("spotify:playlist:"))
-        .map(|i| {
-            let name = metas
-                .get(i)
-                .map(|m| m.attributes.name())
-                .unwrap_or_default();
-            (items[i].uri().to_string(), name.to_string())
-        })
-        .collect(),
-    ))
-}
-
-/// The Spotless folder as read, with the synced playlists gone from it
-/// that Spotify says were deleted.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Folder {
-    /// Its playlists, by URI and name, in order.
-    pub lists: Vec<(String, String)>,
-    /// Of the playlists asked about, those not in it that Spotify says
-    /// don't exist.
-    pub deleted: Vec<String>,
 }
 
 /// How long to wait before asking again whether a playlist was deleted.
 const DELETED_AGAIN: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Reads the Spotless folder and, of `linked` (the synced playlists here)
-/// those not in it, which were deleted. A folder that isn't there is an
-/// error: nothing can be concluded from it.
-pub async fn folder_with_deleted(session: &Session, linked: &[String]) -> Result<Folder> {
-    let lists = folder(session)
-        .await?
-        .context("the account has no Spotless folder")?;
-    let mut deleted = Vec::new();
-    for uri in linked {
-        if lists.iter().any(|(listed, _)| listed == uri) {
-            continue;
-        }
-        match is_deleted(session, uri).await {
-            Ok(true) => deleted.push(uri.clone()),
-            Ok(false) => {}
-            Err(e) => log::warn!("unable to tell whether {uri} was deleted: {e:#}"),
-        }
-    }
-    Ok(Folder { lists, deleted })
-}
 
 /// Syncs as [`sync`] does, or answers None when the playlist is gone:
 /// when reading it fails, Spotify is asked whether it was deleted
@@ -515,51 +448,6 @@ fn not_found(error: &librespot_core::Error) -> bool {
         error.error.downcast_ref::<HttpClientError>(),
         Some(HttpClientError::StatusCode(code)) if *code == hyper::StatusCode::NOT_FOUND
     )
-}
-
-/// What [`create`] did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Created {
-    /// Made, by this URI.
-    Made(String),
-    /// Not made: the Spotless folder has a playlist by that name already.
-    NameTaken,
-}
-
-/// Whether two playlists' names are the same, case and spaces round them
-/// aside.
-pub fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
-}
-
-/// Makes a private playlist by this name, last in the Spotless folder
-/// (made first in the account's list if there's none), with these songs.
-/// Unless told to `replace` them, deleting them first, it makes none if
-/// the folder has one by that name already.
-pub async fn create(
-    session: &Session,
-    name: &str,
-    songs: &[String],
-    replace: bool,
-) -> Result<Created> {
-    let taken: Vec<String> = folder(session)
-        .await?
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(_, other)| same_name(other, name))
-        .map(|(uri, _)| uri)
-        .collect();
-    if !taken.is_empty() && !replace {
-        return Ok(Created::NameTaken);
-    }
-    for uri in &taken {
-        playlists::unlist(session, uri)
-            .await
-            .context("the playlist by that name couldn't be deleted")?;
-    }
-    create_in_folder(session, name, songs, FOLDER)
-        .await
-        .map(Created::Made)
 }
 
 /// Makes a private playlist and moves it last into the folder by this
@@ -615,16 +503,6 @@ pub(super) async fn create_in_folder(
         .await
         .with_context(|| format!("Spotify made the playlist but didn't put it in the {folder} folder"))?;
     Ok(uri)
-}
-
-/// Takes the Spotless folder out of the account's list if nothing is
-/// left in it. Answers whether it did.
-#[cfg_attr(
-    not(feature = "probes"),
-    allow(dead_code, reason = "only a probe uses it")
-)]
-pub async fn remove_empty_folder(session: &Session) -> Result<bool> {
-    remove_folder_if_empty(session, FOLDER).await
 }
 
 /// Takes the folder by this name out of the account's list if nothing is
@@ -825,9 +703,9 @@ mod tests {
             item("spotify:playlist:b"),
             item("spotify:end-group:1e"),
         ];
-        assert_eq!(find_folder(&root, FOLDER), Some((3, 5)));
+        assert_eq!(find_folder(&root, "Spotless"), Some((3, 5)));
         assert_eq!(find_folder(&root, "Other"), Some((1, 2)));
-        assert!(starts_folder("spotify:start-group:1e:Spotless", FOLDER));
-        assert!(!starts_folder("spotify:end-group:1e", FOLDER));
+        assert!(starts_folder("spotify:start-group:1e:Spotless", "Spotless"));
+        assert!(!starts_folder("spotify:end-group:1e", "Spotless"));
     }
 }

@@ -48,8 +48,9 @@ fn track(n: usize) -> TrackRef {
     }
 }
 
-/// The playlists in the account's Spotless folder: the device has seen
-/// them, so never opens them.
+/// The metadata playlists in the account's [spotless-sync] folder: the
+/// device has seen them, so never opens the account's playlists on all
+/// devices.
 fn yours() -> Result<Vec<String>> {
     use librespot_core::cache::Cache;
     use librespot_core::{Session, SessionConfig};
@@ -62,12 +63,8 @@ fn yours() -> Result<Vec<String>> {
         };
         let session = Session::new(SessionConfig::default(), Some(cache));
         session.connect(credentials, true).await?;
-        let folder = spotless_core::spotify::synced::folder(&session).await?;
-        Ok(folder
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(uri, _)| uri)
-            .collect())
+        let folder = spotless_core::spotify::everywhere::read_folder(&session, &[]).await?;
+        Ok(folder.lists.into_iter().map(|(meta, _)| meta).collect())
     })
 }
 
@@ -77,7 +74,7 @@ fn device(root: &Path, yours: &[String]) -> Result<Controller> {
     let real = Paths::new()?;
     std::fs::copy(real.credentials(), config.join("credentials.json"))?;
     let mut library = spotless_core::model::Library::new();
-    library.synced_seen = yours.to_vec();
+    library.everywhere_seen = yours.to_vec();
     let mut file = serde_json::to_value(&library)?;
     file["version"] = 1.into();
     std::fs::write(config.join("playlists.json"), serde_json::to_vec(&file)?)?;

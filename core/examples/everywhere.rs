@@ -9,11 +9,17 @@
 //! metadata goes, and B's tab closes. A puts it on again (B opens it
 //! again), then removes the playlist from Spotify: the metadata goes too,
 //! and B's tab stays, local.
+//! `moved`: the move from synced playlists. A puts a new tab on Spotify
+//! (not on all devices); two devices then start at once on its tab saved
+//! as an older Spotless saved a synced one. Both must end up on all
+//! devices by one metadata playlist, the playlist untouched on Spotify. A
+//! device that had it closed must keep it closed; a new one must open it.
 //! Each step's time is printed. Nothing plays. `clean` takes any
 //! "spotless-probe" playlist a run cut short left off all devices and
 //! deletes it.
 //!
 //!   SPOTLESS_AUDIO_DEVICE=nope cargo run -p spotless-core --features probes --example everywhere
+//!   SPOTLESS_AUDIO_DEVICE=nope cargo run -p spotless-core --features probes --example everywhere -- moved
 //!   SPOTLESS_AUDIO_DEVICE=nope cargo run -p spotless-core --features probes --example everywhere -- clean
 //!
 //! Sign in through the app first: this reuses its saved credential.
@@ -75,15 +81,11 @@ impl Look {
         Ok(Self { runtime, session })
     }
 
-    /// The Spotless folder's playlists: a device has seen them, so never
-    /// opens them.
-    fn spotless_folder(&self) -> Result<Vec<String>> {
-        let folder = self.runtime.block_on(synced::folder(&self.session))?;
-        Ok(folder
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(uri, _)| uri)
-            .collect())
+    /// The metadata playlists already in [spotless-sync]: a device has
+    /// seen them, so never opens the account's own playlists on all
+    /// devices.
+    fn seen(&self) -> Result<Vec<String>> {
+        Ok(self.metas()?.into_iter().map(|(meta, _)| meta).collect())
     }
 
     /// [spotless-sync]'s metadata playlists, with their real ones.
@@ -127,15 +129,20 @@ impl Look {
 }
 
 fn device(root: &Path, yours: &[String]) -> Result<Controller> {
+    let mut library = spotless_core::model::Library::new();
+    library.everywhere_seen = yours.to_vec();
+    let mut file = serde_json::to_value(&library)?;
+    file["version"] = 1.into();
+    device_with(root, &file)
+}
+
+/// A device started on this playlists.json.
+fn device_with(root: &Path, file: &serde_json::Value) -> Result<Controller> {
     let config = root.join("config");
     std::fs::create_dir_all(&config)?;
     let real = Paths::new()?;
     std::fs::copy(real.credentials(), config.join("credentials.json"))?;
-    let mut library = spotless_core::model::Library::new();
-    library.synced_seen = yours.to_vec();
-    let mut file = serde_json::to_value(&library)?;
-    file["version"] = 1.into();
-    std::fs::write(config.join("playlists.json"), serde_json::to_vec(&file)?)?;
+    std::fs::write(config.join("playlists.json"), serde_json::to_vec(file)?)?;
     std::fs::write(
         config.join("settings.json"),
         r#"{"spotify_tab_enabled": false}"#,
@@ -247,7 +254,7 @@ fn meta_here(c: &Controller, id: PlaylistId) -> Option<String> {
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let look = Look::new()?;
-    let yours = look.spotless_folder()?;
+    let yours = look.seen()?;
     let root = std::env::temp_dir().join(format!("spotless-everywhere-{}", std::process::id()));
     let mut a = device(&root.join("a"), &yours)?;
     signed_in(&mut a)?;
@@ -267,6 +274,9 @@ fn main() -> Result<()> {
     }
     if !listed(&a, NAME).is_empty() {
         bail!("a “{NAME}” playlist is there already: run with `clean` first");
+    }
+    if std::env::args().nth(1).as_deref() == Some("moved") {
+        return moved(&look, &root, &yours, a);
     }
 
     // A: a local tab put on Spotify, then on all devices.
@@ -400,5 +410,103 @@ fn main() -> Result<()> {
     println!("        B: {:?}", b.state().notice);
     std::fs::remove_dir_all(&root).ok();
     println!("all good");
+    Ok(())
+}
+
+/// The move: see the header.
+fn moved(look: &Look, root: &Path, yours: &[String], mut a: Controller) -> Result<()> {
+    a.apply(PlaylistsAction::NewPlaylistWith(vec![track(0), track(1)]));
+    let id_a = a.state().viewed;
+    a.apply(PlaylistsAction::RenamePlaylist(id_a, NAME.into()));
+    a.apply(SyncAction::PutOnSpotify(id_a));
+    until(
+        &mut [&mut a],
+        "A: put on Spotify, its songs sent",
+        30,
+        |d| {
+            let list = d[0].state().library.get(id_a);
+            list.is_some_and(|l| l.on_spotify_made() && l.all_sent()) && up_to_date(d[0], id_a)
+        },
+    )?;
+    let real = (a.state().library.get(id_a))
+        .and_then(|l| l.synced_uri())
+        .context("its playlist")?
+        .to_string();
+    println!("        on Spotify: {real}");
+    a.save();
+    let saved = root.join("a").join("config").join("playlists.json");
+    let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(saved)?)?;
+    drop(a);
+    // As an older Spotless saved it: synced, seen in the Spotless folder.
+    for list in file["playlists"].as_array_mut().context("playlists")? {
+        let Some(link) = list
+            .as_object_mut()
+            .context("a playlist")?
+            .remove("spotify")
+        else {
+            continue;
+        };
+        list["sync"] = link;
+    }
+    file["synced_seen"] = serde_json::json!([real]);
+    file["everywhere_seen"] = serde_json::json!(yours);
+
+    // Two devices that had it open start at once.
+    let mut m = device_with(&root.join("m"), &file)?;
+    let mut n = device_with(&root.join("n"), &file)?;
+    let id = tab(&m, &real).context("the moved tab")?;
+    until(
+        &mut [&mut m, &mut n],
+        "M, N: both on all devices",
+        90,
+        |d| {
+            let (one, two) = (meta_here(d[0], id), meta_here(d[1], id));
+            one.is_some() && one == two
+        },
+    )?;
+    let meta = meta_here(&m, id).context("its metadata")?;
+    let one = until_spotify("one metadata playlist in [spotless-sync]", 60, || {
+        let metas = look.metas()?;
+        let of: Vec<_> = metas.iter().filter(|(_, of)| *of == real).collect();
+        Ok(of.len() == 1 && of[0].0 == meta)
+    });
+    if one.is_err() {
+        println!("        M, N have {meta}; the folder has:");
+        for (uri, of) in look.metas()?.iter().filter(|(_, of)| *of == real) {
+            println!("        {uri} of {of}");
+        }
+    }
+    one?;
+    let songs = look.songs(&real)?;
+    if songs != URIS {
+        bail!("the playlist changed on Spotify: {songs:?}");
+    }
+    println!("        the playlist is untouched, with its 2 songs");
+
+    // One that had it closed keeps it closed; a new one opens it.
+    let mut closed = file.clone();
+    closed["playlists"] = serde_json::json!([]);
+    let closed_file = closed.as_object_mut().context("the file")?;
+    closed_file.remove("playing");
+    closed_file.remove("viewed");
+    let mut c = device_with(&root.join("c"), &closed)?;
+    let mut d = device(&root.join("d"), yours)?;
+    until(&mut [&mut c, &mut d], "D: opened by itself", 60, |d| {
+        tab(d[1], &real).is_some()
+    })?;
+    // C has read the folder by now as D has.
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(10) {
+        c.receive();
+        c.tick();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if tab(&c, &real).is_some() {
+        bail!("C opened the tab it had closed");
+    }
+    println!("        C kept it closed");
+    drop((m, n, c, d));
+    std::fs::remove_dir_all(root).ok();
+    println!("all good: run with `clean` to delete the playlist");
     Ok(())
 }

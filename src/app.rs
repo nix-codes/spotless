@@ -551,7 +551,6 @@ impl eframe::App for App {
             stop_after: state.stop_after(),
             library: &state.library,
             sync: &state.sync,
-            sync_name_taken: state.sync_name_taken,
             tabs: &tabs,
             playing_list: state
                 .playing_list()
@@ -651,7 +650,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.controller.save();
-        // The synced playlists' positions, sent as it closes.
+        // The positions of the playlists on all devices, sent as it closes.
         self.controller
             .wait_for_syncs(std::time::Duration::from_secs(3));
         if let Some(program) = self.restart.take() {

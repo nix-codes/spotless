@@ -754,7 +754,6 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
     var sorting by remember(id) { mutableStateOf(false) }
     // Stopping sync asks first, under the buttons: it takes the playlist
     // off the other devices.
-    var unsyncing by remember(id) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     // The name typed is kept before whatever is tapped next.
     val keep = {
@@ -766,7 +765,7 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
     if (saving) {
         return SpotifyPicker(core, core.tracks(id), tab.name, saving = true, close = { saving = false }, done = done)
     }
-    val synced = tab.sync != null
+    val onSpotify = tab.sync != null
     val signedIn = core.session is Session.Ready
     Column(
         Modifier.swipesUp(done).fillMaxWidth().padding(8.dp).background(Classic.frame).bevel().grabHandle()
@@ -790,24 +789,6 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Pressed in, with the tab's ⇅, while it's synced.
-            ChromeButton({
-                keep()
-                when {
-                    !synced -> core.apply(Action.SetSync(id, true))
-                    else -> unsyncing = !unsyncing
-                }
-            }, Modifier.width(112.dp), on = synced, enabled = signedIn, description = if (synced) "Synced; tap to stop" else "Sync") {
-                val color = when {
-                    !signedIn -> Classic.label
-                    synced -> Classic.lcd
-                    else -> Classic.chrome
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (synced) Box(Modifier.size(14.dp).drawBehind { glyph(Glyph.Sync, color) })
-                    BasicText(if (synced) "SYNCED" else "SYNC", style = label(color = color))
-                }
-            }
             // Its songs, copied once to a new playlist on Spotify.
             TextButton("EXPORT TO SPOTIFY…", {
                 keep()
@@ -834,10 +815,10 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
                 }, Modifier.width(48.dp))
             }
             Box(Modifier.weight(1f))
-            // A synced one closes only: it stays on Spotify, and YOUR
-            // SPOTIFY in Browse opens it again or deletes it. The last one
-            // leaves an empty Default.
-            if (synced) {
+            // One on Spotify closes only: it stays there, and YOUR SPOTIFY
+            // in Browse opens it again or deletes it. The last one leaves
+            // an empty Default.
+            if (onSpotify) {
                 TextButton("CLOSE TAB", {
                     keep()
                     core.apply(Action.ClosePlaylist(id))
@@ -868,43 +849,6 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             else -> null
         }?.let {
             BasicText(it, style = body(13.sp, if (tab.sync is TabSync.Failed) Classic.warning else Classic.label, FontWeight.Normal))
-        }
-        if (unsyncing && synced) {
-            BasicText("Stop syncing “${tab.name}”?", style = body(15.sp, Classic.lcd, FontWeight.Normal))
-            BasicText(
-                "It stays here, on this device only, and is taken off your other devices.",
-                style = body(13.sp, Classic.label, FontWeight.Normal),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton("STOP SYNCING", {
-                    keep()
-                    unsyncing = false
-                    core.apply(Action.SetSync(id, false))
-                }, Modifier.weight(1f))
-                TextButton("CANCEL", {
-                    keep()
-                    unsyncing = false
-                }, Modifier.weight(1f))
-            }
-        }
-        // Not synced: the Spotless folder has its name. Renamed, it's synced.
-        if (core.tabs.syncNameTaken == id) {
-            BasicText(
-                "A synced playlist called “${tab.name}” is already on Spotify. Rename this one, " +
-                    "or replace that one: it goes from your other devices too.",
-                style = body(13.sp, Classic.warning, FontWeight.Normal),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton("RENAME", { naming.field.requestFocus() }, Modifier.weight(1f))
-                TextButton("REPLACE IT", {
-                    keep()
-                    core.apply(Action.ReplaceSynced(id))
-                }, Modifier.weight(1f))
-                TextButton("CANCEL", {
-                    keep()
-                    core.apply(Action.DismissSyncNameTaken)
-                }, Modifier.weight(1f))
-            }
         }
     }
 }
@@ -951,11 +895,10 @@ private fun TabHelp(ok: () -> Unit) {
     @Composable
     fun Mark(glyph: Glyph) = Box(Modifier.size(16.dp).drawBehind { glyph(glyph, Classic.lcd) })
     Line({ Word("NAME") }, "Tap the name in the tab to rename it.")
-    Line({ Word("⇅ SYNC") }, "Keeps it the same on your other devices: its songs and where it's up to. Tap again to stop: it stays only here, and is taken off your other devices.")
     Line({ Word("EXPORT…") }, "Makes a new playlist on Spotify with its songs, once. Changing the tab later doesn't change it.")
     Line({ Word("SORT…") }, "Sorts or shuffles its songs, once. UNDO, beside the song count, puts them back until the playlist next changes.")
     Line({ Word("HEADERS") }, "Its songs under headers: where they were added from, or the artist or album of the last sort. Lit while on.")
-    Line({ Mark(Glyph.Trash) }, "Deletes the playlist. A synced one has CLOSE TAB instead: it stays on Spotify, and Browse's YOUR SPOTIFY opens it again.")
+    Line({ Mark(Glyph.Trash) }, "Deletes the playlist. One on Spotify has CLOSE TAB instead: it stays there, and Browse's YOUR SPOTIFY opens it again.")
     Line({ Word("MOVE") }, "Hold a tab and slide it.")
     Line({ Word("CLOSE") }, "Swipe this panel up, or go back.")
     Row {

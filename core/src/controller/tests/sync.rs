@@ -1,8 +1,8 @@
-//! Synced playlists.
+//! Playlists on Spotify.
 
 use super::*;
-use crate::model::sync::{ItemId, Link, LinkKind, Position};
-use crate::spotify::synced::{Changed, Done, Folder, Job, Remote};
+use crate::model::sync::{ItemId, Link, Position};
+use crate::spotify::synced::{Changed, Done, Job, Remote};
 
 const URI: &str = "spotify:playlist:gym";
 
@@ -56,50 +56,47 @@ fn item_n(n: u64, _songs: &[u64]) -> ItemId {
     item(n)
 }
 
-/// A playlist "Gym" of songs 1 and 2, synced and sent.
-fn synced_gym(rig: &mut Rig) -> PlaylistId {
-    synced_gym_named(rig, URI)
-}
+/// Gym's metadata playlist, on all devices.
+const GYM_META: &str = "spotify:playlist:gym-meta";
 
-/// The same, as this Spotify playlist.
-fn synced_gym_named(rig: &mut Rig, uri: &str) -> PlaylistId {
+/// A playlist "Gym" of songs 1 and 2, put on Spotify and on all devices,
+/// its songs and position sent.
+fn synced_gym(rig: &mut Rig) -> PlaylistId {
     ready(rig);
     rig.controller
         .apply(PlaylistsAction::NewPlaylistWith(tracks([1, 2])));
     let list = rig.controller.state().viewed;
     rig.controller
         .apply(PlaylistsAction::RenamePlaylist(list, "Gym".into()));
-    rig.sent();
-    rig.controller.apply(SyncAction::SetSync(list, true));
-    assert!(rig.sent().iter().any(
-        |c| matches!(c, Command::CreateSynced { list: l, name, replace: false } if *l == list && name == "Gym")
-    ));
-    assert_eq!(
-        rig.controller.state().sync.get(&list),
-        Some(&SyncStatus::Waiting)
-    );
-    rig.tell(Event::SyncCreated {
+    rig.controller.apply(SyncAction::PutOnSpotify(list));
+    rig.tell(Event::PutOnSpotify {
         list,
-        result: Ok(uri.into()),
+        result: Ok(URI.into()),
     });
     let job = jobs(rig).pop().expect("sent whole");
-    assert_eq!(job.uri, uri);
+    assert_eq!(job.uri, URI);
     assert!(job.base.is_empty());
     assert!(job.local.iter().all(|(_, item, _)| item.is_none()));
-    // Not yet: its song isn't on Spotify.
     assert_eq!(job.position, None);
     rig.tell(Event::Synced {
         list,
         result: Ok(done(&job, &[1, 2], None)),
     });
-    // Now that its songs have IDs, where it's up to follows.
+    rig.controller.apply(SyncAction::SetEverywhere(list, true));
+    rig.tell(Event::Ticked {
+        list,
+        result: Ok(GYM_META.into()),
+    });
+    // On all devices, where it's up to follows.
     let job = jobs(rig).pop().expect("the position");
+    assert_eq!(job.meta.as_deref(), Some(GYM_META));
     let position = job.position.clone().expect("a position");
     assert_eq!(position.song, Some(item(1)));
     rig.tell(Event::Synced {
         list,
         result: Ok(done(&job, &[1, 2], Some(position))),
     });
+    rig.sent();
     list
 }
 
@@ -108,7 +105,7 @@ fn titles(rig: &Rig, list: PlaylistId) -> Vec<String> {
 }
 
 #[test]
-fn a_playlist_made_synced_is_sent_whole_then_its_position() {
+fn a_playlist_on_all_devices_is_sent_whole_then_its_position() {
     let mut rig = Rig::new("sync-whole");
     let list = synced_gym(&mut rig);
     let state = rig.controller.state();
@@ -116,7 +113,6 @@ fn a_playlist_made_synced_is_sent_whole_then_its_position() {
     let items: Vec<_> = gym.entries().iter().map(|e| e.item.clone()).collect();
     assert_eq!(items, [Some(item(1)), Some(item(2))]);
     assert_eq!(state.sync.get(&list), Some(&SyncStatus::UpToDate));
-    assert!(state.library.synced_seen.contains(&URI.to_string()));
     // Unchanged, it isn't sent again.
     rig.controller.save();
     assert!(jobs(&mut rig).is_empty());
@@ -177,8 +173,6 @@ fn edits_made_offline_wait_and_go_once_connected() {
         Some(&SyncStatus::Waiting)
     );
     ready(&mut rig);
-    assert!(rig.sent().iter().any(|c| matches!(c, Command::SyncFolder { .. })));
-    rig.tell(folder(&[(URI, "Gym")], &[]));
     let job = jobs(&mut rig).pop().expect("sent once connected");
     assert_eq!(job.base, [item(1), item(2)]);
     assert_eq!(job.local.len(), 1);
@@ -191,113 +185,6 @@ fn edits_made_offline_wait_and_go_once_connected() {
         rig.controller.state().sync.get(&list),
         Some(&SyncStatus::UpToDate)
     );
-}
-
-/// The Spotless folder as read: its playlists, and those Spotify said
-/// were deleted.
-fn folder(lists: &[(&str, &str)], deleted: &[&str]) -> Event {
-    Event::SyncFolder(Ok(Folder {
-        lists: (lists.iter())
-            .map(|(uri, name)| (uri.to_string(), name.to_string()))
-            .collect(),
-        deleted: deleted.iter().map(|uri| uri.to_string()).collect(),
-    }))
-}
-
-fn account(rig: &Rig, list: PlaylistId) -> String {
-    let list = rig.controller.state().library.get(list).unwrap();
-    list.sync.as_ref().unwrap().account.clone()
-}
-
-#[test]
-fn the_folder_opens_new_playlists_and_takes_away_deleted_ones() {
-    let mut rig = Rig::new("sync-folder");
-    let list = synced_gym(&mut rig);
-    rig.sent();
-    rig.tell(folder(&[("spotify:playlist:road", "Road trip")], &[URI]));
-    let state = rig.controller.state();
-    assert!(state.library.get(list).is_none());
-    assert!(state.library.synced(URI).is_none());
-    assert_eq!(
-        state.notice.as_deref(),
-        Some(
-            "“Gym” stopped being synced or was deleted on another device, so it's gone from here too."
-        )
-    );
-    let road = state
-        .library
-        .synced("spotify:playlist:road")
-        .expect("opened");
-    assert_eq!(road.name, "Road trip");
-    let road = road.id;
-    // Seen in this account's folder, it's this account's.
-    assert_eq!(account(&rig, road), "me");
-    // Read, with no position written before it has read Spotify's.
-    let road_jobs: Vec<Job> = jobs(&mut rig)
-        .into_iter()
-        .filter(|job| job.uri == "spotify:playlist:road")
-        .collect();
-    assert_eq!(road_jobs.len(), 1);
-    assert_eq!(road_jobs[0].position, None);
-
-    // Closed here, it doesn't open again.
-    rig.controller.apply(PlaylistsAction::ClosePlaylist(road));
-    rig.tell(folder(&[("spotify:playlist:road", "Road trip")], &[]));
-    assert!(
-        rig.controller
-            .state()
-            .library
-            .synced("spotify:playlist:road")
-            .is_none()
-    );
-    // Deleted, then put back on Spotify: it opens again.
-    rig.tell(folder(&[], &[URI]));
-    rig.tell(folder(&[(URI, "Gym")], &[]));
-    assert!(rig.controller.state().library.synced(URI).is_some());
-}
-
-#[test]
-fn the_folder_asks_about_the_synced_playlists_here() {
-    let mut rig = Rig::new("sync-folder-asks");
-    synced_gym(&mut rig);
-    rig.sent();
-    rig.tell(Event::PlaylistsChanged);
-    assert!(rig.sent().iter().any(
-        |c| matches!(c, Command::SyncFolder { linked } if linked == &[URI.to_string()])
-    ));
-}
-
-#[test]
-fn only_spotify_saying_it_was_deleted_takes_a_synced_playlist_away() {
-    let mut rig = Rig::new("sync-folder-safe");
-    let list = synced_gym(&mut rig);
-    rig.controller.state.notice = None;
-    // Not in the folder, but not said deleted: it stays, synced.
-    rig.tell(folder(&[], &[]));
-    // The folder unread: nothing changes.
-    rig.tell(Event::SyncFolder(Err("no Spotless folder".into())));
-    let state = rig.controller.state();
-    assert!(state.library.get(list).unwrap().sync.is_some());
-    assert_eq!(state.notice, None);
-
-    // Seen by another account (or none yet): that account's word
-    // doesn't take it away.
-    rig.controller
-        .state
-        .library
-        .get_mut(list)
-        .unwrap()
-        .sync
-        .as_mut()
-        .unwrap()
-        .account = "someone".into();
-    rig.tell(folder(&[], &[URI]));
-    assert!(rig.controller.state().library.synced(URI).is_some());
-    // Seen in this account's folder, it's this account's.
-    rig.tell(folder(&[(URI, "Gym")], &[]));
-    assert_eq!(account(&rig, list), "me");
-    rig.tell(folder(&[], &[URI]));
-    assert!(rig.controller.state().library.get(list).is_none());
 }
 
 #[test]
@@ -332,44 +219,6 @@ fn renamed_here_or_there_the_name_follows() {
         rig.controller.state().library.get(list).unwrap().name,
         "Leg day"
     );
-}
-
-#[test]
-fn a_name_taken_in_the_folder_is_asked_about_then_replaced() {
-    let mut rig = Rig::new("sync-taken");
-    ready(&mut rig);
-    rig.controller
-        .apply(PlaylistsAction::NewPlaylistWith(tracks([1, 2])));
-    let list = rig.controller.state().viewed;
-    rig.controller
-        .apply(PlaylistsAction::RenamePlaylist(list, "Gym".into()));
-    rig.controller.apply(SyncAction::SetSync(list, true));
-    rig.sent();
-    rig.tell(Event::SyncNameTaken { list });
-    let state = rig.controller.state();
-    assert_eq!(state.sync_name_taken, Some(list));
-    assert!(state.library.get(list).unwrap().sync.is_none());
-    assert_eq!(state.sync.get(&list), None);
-    // Renamed, it's synced by its new name.
-    rig.controller
-        .apply(PlaylistsAction::RenamePlaylist(list, "Leg day".into()));
-    assert_eq!(rig.controller.state().sync_name_taken, None);
-    assert!(rig.sent().iter().any(|c| matches!(
-        c,
-        Command::CreateSynced { list: l, name, replace: false } if *l == list && name == "Leg day"
-    )));
-    rig.tell(Event::SyncNameTaken { list });
-    // Dismissed, nothing is sent; replaced, it's made anew.
-    rig.controller.apply(SyncAction::DismissSyncNameTaken);
-    assert_eq!(rig.controller.state().sync_name_taken, None);
-    assert!(rig.sent().is_empty());
-    rig.tell(Event::SyncNameTaken { list });
-    rig.controller.apply(SyncAction::ReplaceSynced(list));
-    assert_eq!(rig.controller.state().sync_name_taken, None);
-    assert!(rig.sent().iter().any(|c| matches!(
-        c,
-        Command::CreateSynced { list: l, replace: true, .. } if *l == list
-    )));
 }
 
 #[test]
@@ -442,124 +291,23 @@ fn stopping_writes_the_song_at_once() {
 }
 
 #[test]
-fn coming_back_reads_the_synced_playlists_again() {
+fn coming_back_reads_the_playlists_on_spotify_again() {
     let mut rig = Rig::new("sync-back");
     synced_gym(&mut rig);
     rig.sent();
     rig.controller.apply(SettingsAction::NetworkBack);
-    assert!(rig.sent().iter().any(|c| matches!(c, Command::SyncFolder { .. })));
+    let sent = rig.sent();
+    assert!(sent.iter().any(|c| matches!(c, Command::MetaFolder { .. })));
+    assert!(sent.iter().any(|c| matches!(c, Command::Sync { job, .. } if job.uri == URI)));
 }
 
 #[test]
-fn a_change_to_the_list_of_playlists_reads_the_folder() {
+fn a_change_to_the_list_of_playlists_reads_the_metadata_folder() {
     let mut rig = Rig::new("sync-list");
     ready(&mut rig);
     rig.sent();
     rig.tell(Event::PlaylistsChanged);
-    assert!(rig.sent().iter().any(|c| matches!(c, Command::SyncFolder { .. })));
-    // One being made here, in the folder before Spotify answered,
-    // isn't opened as another tab.
-    rig.controller
-        .apply(PlaylistsAction::NewPlaylistWith(tracks([1, 2])));
-    let list = rig.controller.state().viewed;
-    rig.controller.apply(SyncAction::SetSync(list, true));
-    let tabs = rig.controller.state().library.playlists().len();
-    rig.tell(folder(&[(URI, "Playlist")], &[]));
-    rig.tell(Event::SyncCreated {
-        list,
-        result: Ok(URI.into()),
-    });
-    let library = &rig.controller.state().library;
-    assert_eq!(library.playlists().len(), tabs);
-    assert_eq!(library.synced(URI).map(|l| l.id), Some(list));
-}
-
-#[test]
-fn stopped_it_goes_from_spotify_closed_it_stays_and_deleted_it_closes() {
-    let mut rig = Rig::new("sync-stop-unlist");
-    let list = synced_gym(&mut rig);
-    rig.sent();
-    rig.controller.apply(SyncAction::SetSync(list, false));
-    let gym = rig.controller.state().library.get(list).unwrap();
-    assert!(gym.sync.is_none());
-    assert_eq!(gym.len(), 2);
-    assert!(gym.entries().iter().all(|e| e.item.is_none()));
-    // Stopped, its Spotify playlist is deleted, and it stays here,
-    // with nothing for UNDO to put back.
-    let notice = rig
-        .sent()
-        .into_iter()
-        .find_map(|c| match c {
-            Command::UnlistSpotifyPlaylist {
-                playlist, notice, ..
-            } if playlist == URI => Some(notice),
-            _ => None,
-        })
-        .expect("deleted on Spotify");
-    assert_eq!(
-        notice,
-        "Gym isn't synced any more: it's gone from Spotify, and only here."
-    );
-    rig.tell(Event::SpotifyUnlisted {
-        result: Ok(Unlisted {
-            playlist: URI.into(),
-            name: "Gym".into(),
-            at: 1,
-            item: vec![1],
-            notice,
-        }),
-        undo: false,
-    });
-    assert!(rig.controller.state().library.get(list).is_some());
-    assert_eq!(rig.controller.state().browse.undo, None);
-
-    let list = {
-        rig.controller.apply(SyncAction::SetSync(list, true));
-        rig.tell(Event::SyncCreated {
-            list,
-            result: Ok(URI.into()),
-        });
-        list
-    };
-    rig.sent();
-    // Closed here, it's only gone from here.
-    rig.controller.apply(PlaylistsAction::ClosePlaylist(list));
-    assert!(rig.controller.state().library.get(list).is_none());
-    assert!(rig.sent().is_empty());
-    // Deleted from Browse, its open tab closes too.
-    let road = synced_gym_named(&mut rig, "spotify:playlist:road");
-    rig.tell(Event::SpotifyPlaylists(Ok(vec![SpotifyPlaylist {
-        uri: "spotify:playlist:road".into(),
-        name: "Gym".into(),
-        tracks: 2,
-        owner: None,
-        private: true,
-    }])));
-    rig.controller
-        .apply(SpotifyListsAction::UnlistSpotifyPlaylist(
-            "spotify:playlist:road".into(),
-        ));
-    let notice = rig
-        .sent()
-        .into_iter()
-        .find_map(|c| match c {
-            Command::UnlistSpotifyPlaylist { notice, .. } => Some(notice),
-            _ => None,
-        })
-        .expect("sent to Spotify");
-    assert_eq!(notice, "Deleted “Gym” on Spotify and every device.");
-    rig.tell(Event::SpotifyUnlisted {
-        result: Ok(Unlisted {
-            playlist: "spotify:playlist:road".into(),
-            name: "Gym".into(),
-            at: 1,
-            item: vec![1],
-            notice,
-        }),
-        undo: false,
-    });
-    let list = road;
-    assert!(rig.controller.state().library.get(list).is_none());
+    assert!(rig.sent().iter().any(|c| matches!(c, Command::MetaFolder { .. })));
 }
 
 #[test]
@@ -609,22 +357,6 @@ fn not_spotify(n: u64) -> TrackRef {
 }
 
 #[test]
-fn a_playlist_with_songs_not_from_spotify_isnt_synced() {
-    let mut rig = Rig::new("sync-not-spotify");
-    ready(&mut rig);
-    let mut songs = tracks([1]);
-    songs.push(not_spotify(2));
-    rig.controller.apply(PlaylistsAction::NewPlaylistWith(songs));
-    let list = rig.controller.state().viewed;
-    rig.sent();
-    rig.controller.apply(SyncAction::SetSync(list, true));
-    let state = rig.controller.state();
-    assert!(state.library.get(list).unwrap().sync.is_none());
-    assert!(state.error.as_deref().unwrap().contains("a song not from Spotify"));
-    assert!(!rig.sent().iter().any(|c| matches!(c, Command::CreateSynced { .. })));
-}
-
-#[test]
 fn a_synced_playlist_takes_only_the_songs_from_spotify() {
     let mut rig = Rig::new("sync-takes-spotify");
     let list = synced_gym(&mut rig);
@@ -644,7 +376,7 @@ fn a_synced_playlist_takes_only_the_songs_from_spotify() {
         .apply(PlaybackAction::PlayNow(not_spotify(8)));
     assert_eq!(titles(&rig, list), titles_of([1, 2, 3, 5]));
     let error = rig.controller.state().error.clone().unwrap();
-    assert!(error.contains("synced with Spotify"), "{error}");
+    assert!(error.contains("is on Spotify"), "{error}");
 }
 
 #[test]
@@ -686,10 +418,10 @@ fn a_synced_playlist_s_duplicate_is_local() {
     let state = rig.controller.state();
     let copy = state.library.get(state.viewed).unwrap();
     assert_eq!(copy.name, "Gym (copy)");
-    assert!(!copy.synced());
+    assert!(!copy.on_spotify());
     assert!(copy.entries().iter().all(|entry| entry.item.is_none()));
     assert_eq!(titles(&rig, copy.id), titles(&rig, list));
-    assert!(state.library.get(list).unwrap().synced());
+    assert!(state.library.get(list).unwrap().on_spotify());
     // Nothing for Spotify.
     rig.controller.save();
     assert!(jobs(&mut rig).is_empty());
@@ -767,16 +499,13 @@ fn a_playlist_opened_as_a_tab_comes_in_whole_and_keeps_its_position_here() {
     // Spotify's description moved nothing.
     assert_eq!(gym.get(gym.cursor().unwrap()).unwrap().track.title, "Song 1");
     let link = link(&rig, list).unwrap();
-    assert_eq!(link.kind, LinkKind::Opened);
     assert_eq!(link.account, "me");
     assert_eq!(link.base, [item(1), item(2)]);
     assert_eq!(
         rig.controller.state().sync.get(&list),
         Some(&SyncStatus::UpToDate)
     );
-    // Not one of the Spotless folder's.
-    assert!(!rig.controller.state().library.synced_seen.contains(&MINE.to_string()));
-    // No position written, now or as it moves on.
+    // Not on all devices: no position written, now or as it moves on.
     rig.controller.save();
     assert!(jobs(&mut rig).is_empty());
     let second = rig.controller.state().library.get(list).unwrap().entries()[1].id;
@@ -992,20 +721,6 @@ fn unfollowing_a_tab_keeps_it_here_and_undo_ties_it_again() {
 }
 
 #[test]
-fn a_playlist_of_the_spotless_folder_opens_synced() {
-    let mut rig = Rig::new("opened-folder");
-    ready(&mut rig);
-    rig.tell(folder(&[(URI, "Gym")], &[]));
-    let list = rig.controller.state().viewed;
-    rig.controller
-        .apply(PlaylistsAction::ClosePlaylist(list));
-    rig.controller
-        .apply(SyncAction::OpenAsTab(URI.into(), "Gym".into()));
-    let list = rig.controller.state().viewed;
-    assert_eq!(link(&rig, list).unwrap().kind, LinkKind::Synced);
-}
-
-#[test]
 fn a_tab_whose_playlist_was_deleted_on_spotify_stays_as_a_local_one() {
     let mut rig = Rig::new("opened-gone");
     let list = opened_gym(&mut rig);
@@ -1028,18 +743,6 @@ fn only_the_account_that_opened_it_says_its_playlist_is_gone() {
     rig.tell(Event::Session(SessionState::Ready {
         user: "someone".into(),
     }));
-    rig.tell(Event::SyncGone { list });
-    assert!(link(&rig, list).is_some());
-    assert!(matches!(
-        rig.controller.state().sync.get(&list),
-        Some(SyncStatus::Failed(_))
-    ));
-}
-
-#[test]
-fn a_synced_playlist_gone_waits_for_the_folders_word() {
-    let mut rig = Rig::new("synced-gone");
-    let list = synced_gym(&mut rig);
     rig.tell(Event::SyncGone { list });
     assert!(link(&rig, list).is_some());
     assert!(matches!(
@@ -1083,43 +786,11 @@ fn a_tab_whose_playlist_is_deleted_from_browse_stays_and_undo_ties_it_again() {
         result: Ok(unlisted),
         undo: true,
     });
-    let link = link(&rig, list).expect("tied again");
-    assert_eq!(link.kind, LinkKind::Opened);
+    link(&rig, list).expect("tied again");
     let job = jobs(&mut rig).pop().expect("read again");
     assert_eq!(job.base, [item(1), item(2)]);
     let sent: Vec<_> = job.local.iter().map(|(_, item, _)| item.clone()).collect();
     assert_eq!(sent, [Some(item(1)), Some(item(2))]);
-}
-
-#[test]
-fn stopping_syncing_never_deletes_a_playlist_opened_as_a_tab() {
-    let mut rig = Rig::new("opened-no-stop");
-    let list = opened_gym(&mut rig);
-    rig.sent();
-    rig.controller.apply(SyncAction::SetSync(list, false));
-    assert!(link(&rig, list).is_some());
-    assert!(rig.sent().is_empty());
-}
-
-#[test]
-fn the_folder_read_leaves_tabs_opened_from_spotify_alone() {
-    let mut rig = Rig::new("opened-folder-read");
-    let list = opened_gym(&mut rig);
-    rig.tell(Event::Session(SessionState::Connecting));
-    ready(&mut rig);
-    let linked = rig
-        .sent()
-        .into_iter()
-        .find_map(|c| match c {
-            Command::SyncFolder { linked } => Some(linked),
-            _ => None,
-        })
-        .expect("the folder read");
-    assert!(linked.is_empty());
-    rig.tell(folder(&[], &[]));
-    // Caught up with all the same.
-    assert!(jobs(&mut rig).iter().any(|job| job.uri == MINE));
-    assert!(link(&rig, list).is_some());
 }
 
 #[test]
@@ -1172,7 +843,7 @@ fn removing_a_tab_from_spotify_deletes_its_playlist_and_keeps_the_tab() {
         result: Ok(unlisted),
         undo: true,
     });
-    assert_eq!(link(&rig, list).map(|link| link.kind), Some(LinkKind::Opened));
+    assert!(link(&rig, list).is_some());
 }
 
 #[test]
@@ -1191,13 +862,7 @@ fn removing_from_spotify_takes_the_playlist_off_your_spotify_at_once() {
 }
 
 #[test]
-fn only_tabs_opened_from_spotify_and_by_their_account_are_removed() {
-    let mut rig = Rig::new("opened-remove-not");
-    let synced = synced_gym(&mut rig);
-    rig.sent();
-    rig.controller.apply(SyncAction::RemoveFromSpotify(synced));
-    assert!(rig.sent().is_empty());
-
+fn only_their_account_removes_tabs_from_spotify() {
     let mut rig = Rig::new("opened-remove-other");
     let list = opened_gym(&mut rig);
     rig.tell(Event::Session(SessionState::Ready {
@@ -1256,7 +921,6 @@ fn a_tab_put_on_spotify_is_kept_the_same_as_its_new_playlist() {
     let mut rig = Rig::new("put-on-spotify");
     let list = put_gym(&mut rig);
     let link = link(&rig, list).unwrap();
-    assert_eq!(link.kind, LinkKind::Opened);
     assert_eq!(link.account, "me");
     assert!(!link.followed && link.meta.is_none());
     assert_eq!(link.base, [item(1), item(2)]);
@@ -1264,8 +928,7 @@ fn a_tab_put_on_spotify_is_kept_the_same_as_its_new_playlist() {
         rig.controller.state().sync.get(&list),
         Some(&SyncStatus::UpToDate)
     );
-    // Not one of the Spotless folder's: its position stays here.
-    assert!(!rig.controller.state().library.synced_seen.contains(&MINE.to_string()));
+    // Not on all devices: its position stays here.
     let second = rig.controller.state().library.get(list).unwrap().entries()[1].id;
     rig.controller.apply(PlaybackAction::PlayEntry(list, second));
     rig.controller.save();

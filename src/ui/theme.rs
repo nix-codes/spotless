@@ -201,11 +201,11 @@ pub fn focus_ring(painter: &Painter, rect: Rect, palette: &Palette) {
     );
 }
 
-/// What a refusal is drawn in, whatever the phosphor: a synced tab's mark
+/// What a refusal is drawn in, whatever the phosphor: a tab's cloud
 /// when Spotify refused a change.
 pub const WARNING: Color32 = Color32::from_rgb(222, 84, 64);
 
-/// A synced playlist's mark, centred on `c`, about 9 px high: an arrow up
+/// The mark of a tab on all devices, centred on `c`, about 9 px high: an arrow up
 /// beside one down (⇅).
 pub fn sync_mark(painter: &Painter, c: egui::Pos2, color: Color32) {
     let stroke = Stroke::new(1.2, color);

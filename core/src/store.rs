@@ -224,6 +224,7 @@ fn read_library(path: &Path) -> Result<Option<(Library, Tabs)>> {
     if file.version > LIBRARY_VERSION {
         bail!("written by a newer Spotless (version {})", file.version);
     }
+    keep_before_move(path, &bytes);
     file.library.repair();
     let exists = |id: &PlaylistId| file.library.get(*id).is_some();
     let tabs = Tabs {
@@ -233,6 +234,25 @@ fn read_library(path: &Path) -> Result<Option<(Library, Tabs)>> {
     };
     Ok(Some((file.library, tabs)))
 }
+
+/// Keeps a copy of a file with synced playlists, written by a Spotless
+/// older than playlists on Spotify, before they're read moved and saved
+/// over: the one copy made, it stays.
+fn keep_before_move(path: &Path, bytes: &[u8]) {
+    let synced = serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|file| {
+        (file["playlists"].as_array()).is_some_and(|lists| lists.iter().any(|list| list.get("sync").is_some()))
+    });
+    let copy = path.with_file_name(BEFORE_MOVE);
+    if synced
+        && !copy.exists()
+        && let Err(error) = std::fs::write(&copy, bytes)
+    {
+        log::error!("unable to keep {}: {error}", copy.display());
+    }
+}
+
+/// The copy of playlists.json as it was before synced playlists moved.
+const BEFORE_MOVE: &str = "playlists.before-move.json";
 
 pub fn save_library(paths: &Paths, library: &Library, tabs: Tabs) -> Result<()> {
     let file = LibraryFile {
@@ -596,6 +616,24 @@ mod tests {
         assert_eq!(list.cursor(), Some(crate::model::EntryId(2)));
         assert_eq!(list.resume_ms, 42_000);
         assert_eq!(list.play_next(), [crate::model::EntryId(3)]);
+    }
+
+    #[test]
+    fn a_file_with_synced_playlists_is_kept_once_before_the_move() {
+        let paths = temporary_paths("before-move");
+        let copy = paths.playlists().with_file_name(BEFORE_MOVE);
+        save_library(&paths, &Library::new(), Tabs::default()).unwrap();
+        load_library(&paths);
+        assert!(!copy.exists(), "nothing synced, nothing kept");
+        let synced = r#"{"version":1,"playlists":[{"id":1,"name":"Gym","entries":[],"cursor":null,"resume_ms":0,"play_next":[],"sync":{"uri":"spotify:playlist:gym"}}],"next_entry_id":1,"next_playlist_id":2,"playing":1}"#;
+        std::fs::write(paths.playlists(), synced).unwrap();
+        let (library, tabs) = load_library(&paths);
+        assert!(library.playlists()[0].on_spotify());
+        assert_eq!(std::fs::read(&copy).unwrap(), synced.as_bytes());
+        save_library(&paths, &library, tabs).unwrap();
+        std::fs::write(paths.playlists(), synced.replace("Gym", "Run")).unwrap();
+        load_library(&paths);
+        assert_eq!(std::fs::read(&copy).unwrap(), synced.as_bytes(), "the first copy stays");
     }
 
     #[test]

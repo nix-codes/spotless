@@ -525,23 +525,9 @@ pub enum Action {
     },
     /// Puts back the songs or playlist taken out last.
     UndoSpotifyRemoval,
-    /// Syncs a playlist, keeping it the same on the account's other
-    /// devices, or stops: its Spotify playlist is deleted, and it stays
-    /// here only (the other devices take it away, and say so).
-    SetSync {
-        playlist: u64,
-        on: bool,
-    },
-    /// Syncs a playlist whose name the Spotless folder has already,
-    /// deleting that one first (its devices take it away, and say so).
-    ReplaceSynced {
-        playlist: u64,
-    },
-    /// The question of a name taken in the Spotless folder goes unanswered.
-    DismissSyncNameTaken,
-    /// Opens a synced playlist of the Spotless folder as a tab, by URI
-    /// and name, or shows it if it's open.
-    OpenSynced {
+    /// Opens one of the account's own Spotify playlists as a tab, by URI
+    /// and name, kept the same as it both ways; or shows it if it's open.
+    OpenAsTab {
         uri: String,
         name: String,
     },
@@ -754,14 +740,7 @@ impl From<Action> for spotless_core::action::Action {
                 SpotifyListsAction::UnlistSpotifyPlaylist(uri).into()
             }
             Action::UndoSpotifyRemoval => SpotifyListsAction::UndoSpotifyRemoval.into(),
-            Action::SetSync { playlist, on } => {
-                SyncAction::SetSync(PlaylistId(playlist), on).into()
-            }
-            Action::ReplaceSynced { playlist } => {
-                SyncAction::ReplaceSynced(PlaylistId(playlist)).into()
-            }
-            Action::DismissSyncNameTaken => SyncAction::DismissSyncNameTaken.into(),
-            Action::OpenSynced { uri, name } => SyncAction::OpenSynced(uri, name).into(),
+            Action::OpenAsTab { uri, name } => SyncAction::OpenAsTab(uri, name).into(),
             Action::CopyToSpotify { target, tracks } => SpotifyListsAction::CopyToSpotify(
                 target.into(),
                 tracks.into_iter().map(Into::into).collect(),
@@ -895,13 +874,9 @@ mod tests {
                 PlaylistsAction::DuplicatePlaylist(..) => false,
             },
             Core::Sync(action) => match action {
-                SyncAction::SetSync(..)
-                | SyncAction::ReplaceSynced(..)
-                | SyncAction::DismissSyncNameTaken
-                | SyncAction::OpenSynced(..) => true,
+                SyncAction::OpenAsTab(..) => true,
                 // Not in the app yet.
-                SyncAction::OpenAsTab(..)
-                | SyncAction::RemoveFromSpotify(..)
+                SyncAction::RemoveFromSpotify(..)
                 | SyncAction::SetEverywhere(..)
                 | SyncAction::PutOnSpotify(..) => false,
             },
@@ -1124,13 +1099,7 @@ mod tests {
                 playlist: 1,
                 on: false,
             },
-            Action::SetSync {
-                playlist: 1,
-                on: true,
-            },
-            Action::ReplaceSynced { playlist: 1 },
-            Action::DismissSyncNameTaken,
-            Action::OpenSynced {
+            Action::OpenAsTab {
                 uri: "x".into(),
                 name: "x".into(),
             },

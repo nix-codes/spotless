@@ -385,3 +385,102 @@ fn a_tab_on_all_devices_is_saved_so() {
     let back: Playlist = serde_json::from_value(saved).unwrap();
     assert_eq!(back.sync.unwrap().meta.as_deref(), Some(META));
 }
+
+/// Tab "Gym" saved as a Spotless before playlists on Spotify saved a
+/// synced playlist (under `sync`, its position in it, no account yet),
+/// with the synced playlists that device had: Gym, and "closed", closed
+/// there. The app started again on it.
+fn saved_synced(rig: &mut Rig) -> (Rig, PlaylistId) {
+    let list = opened_gym(rig);
+    rig.controller.save();
+    let path = rig.controller.paths.playlists();
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for saved in file["playlists"].as_array_mut().unwrap() {
+        let Some(link) = saved.as_object_mut().unwrap().remove("spotify") else {
+            continue;
+        };
+        let mut link = link.as_object().unwrap().clone();
+        link.remove("account");
+        link.insert(
+            "position".into(),
+            serde_json::json!({"song": item(2).0, "resume_s": 0, "saved_at": 5, "marks": []}),
+        );
+        saved["sync"] = link.into();
+    }
+    file["synced_seen"] = serde_json::json!([MINE, "spotify:playlist:closed"]);
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    (rig.restart(), list)
+}
+
+#[test]
+fn a_synced_playlist_is_moved_on_all_devices_and_nothing_on_spotify_removed() {
+    let mut first = Rig::new("everywhere-moved");
+    let (mut rig, list) = saved_synced(&mut first);
+    let gym = rig.controller.state().library.get(list).unwrap();
+    assert!(gym.on_spotify() && !gym.read_only());
+    assert_eq!(gym.everywhere(), Some(false));
+    assert_eq!(titles(&rig, list), ["Song 1", "Song 2"]);
+    let moved = link(&rig, list).unwrap();
+    assert_eq!(moved.base, [item(1), item(2)]);
+    assert_eq!(moved.account, "");
+
+    // Signed in: it's the account's, its metadata playlist is made once
+    // the folder is read (not there yet), and nothing is deleted or
+    // unfollowed.
+    ready(&mut rig);
+    let mut sent = rig.sent();
+    assert!(sent.iter().any(|c| matches!(c, Command::MetaFolder { .. })));
+    rig.tell(metas(&[], &[]));
+    sent.extend(rig.sent());
+    assert_eq!(deletions(&sent), (Vec::new(), Vec::new()));
+    assert!(sent.iter().any(|c| matches!(c, Command::Tick { list: l, real } if *l == list && real == MINE)));
+    let job = (sent.into_iter())
+        .find_map(|c| match c {
+            Command::Sync { job, .. } => Some(job),
+            _ => None,
+        })
+        .expect("caught up with");
+    assert_eq!((job.uri.as_str(), job.position.as_ref()), (MINE, None));
+    assert_eq!(link(&rig, list).unwrap().account, "me");
+    rig.tell(Event::Synced {
+        list,
+        result: Ok(done(&job, &[1, 2], None)),
+    });
+    rig.tell(Event::Ticked {
+        list,
+        result: Ok(META.into()),
+    });
+    // Its position, written there: the song it was at.
+    let job = jobs(&mut rig).pop().expect("its position written");
+    assert_eq!(job.meta.as_deref(), Some(META));
+    let gym = rig.controller.state().library.get(list).unwrap();
+    let at = gym.get(gym.cursor().unwrap()).unwrap().item.clone();
+    assert_eq!(job.position.expect("a position").song, at);
+
+    // Moved on another device: the one closed here stays closed, one new
+    // opens.
+    let count = rig.controller.state().library.playlists().len();
+    rig.tell(metas(
+        &[
+            (META, MINE),
+            ("spotify:playlist:closed-meta", "spotify:playlist:closed"),
+            ("spotify:playlist:new-meta", "spotify:playlist:new"),
+        ],
+        &[],
+    ));
+    let library = &rig.controller.state().library;
+    assert!(library.synced("spotify:playlist:closed").is_none());
+    assert!(library.synced("spotify:playlist:new").is_some());
+    assert_eq!(library.playlists().len(), count + 1);
+
+    // Saved the new way.
+    rig.controller.save();
+    let file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(rig.controller.paths.playlists()).unwrap()).unwrap();
+    let saved = (file["playlists"].as_array().unwrap().iter())
+        .find(|saved| saved["id"] == list.0)
+        .unwrap();
+    assert!(saved.get("sync").is_none());
+    assert_eq!(saved["spotify"]["meta"], META);
+}

@@ -15,11 +15,15 @@ pub struct Library {
     playlists: Vec<Playlist>,
     next_entry_id: u64,
     next_playlist_id: u64,
-    /// The synced playlists this device has had, by URI: one of the
-    /// Spotless folder's not among them opens as a tab; one closed here
-    /// stays closed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub synced_seen: Vec<String>,
+    /// The synced playlists this device had before they were moved to
+    /// playlists on Spotify on all devices (see `Link::moved`), by URI:
+    /// one closed here then stays closed as another device moves it.
+    #[serde(
+        default,
+        rename = "synced_seen",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub synced_before: Vec<String>,
     /// The metadata playlists of the [spotless-sync] folder this device
     /// has known, by URI: the playlist of one not among them opens as a
     /// tab; one closed here stays closed.
@@ -39,7 +43,7 @@ impl Library {
             playlists: vec![Playlist::new(PlaylistId::DEFAULT, DEFAULT_NAME)],
             next_entry_id: 1,
             next_playlist_id: 1,
-            synced_seen: Vec::new(),
+            synced_before: Vec::new(),
             everywhere_seen: Vec::new(),
         }
     }

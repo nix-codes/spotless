@@ -60,10 +60,8 @@ pub struct View<'a> {
     /// Playback stops once the playing song ends (Ctrl-click on Stop).
     pub stop_after: bool,
     pub library: &'a Library,
-    /// How each synced playlist stands.
+    /// How each playlist on Spotify stands.
     pub sync: &'a HashMap<PlaylistId, spotless_core::SyncStatus>,
-    /// A playlist not synced because the Spotless folder has its name.
-    pub sync_name_taken: Option<PlaylistId>,
     /// The tabs in order, the Spotify tab's included while it shows.
     pub tabs: &'a [PlaylistId],
     /// The playlist the player's song is from, loaded or not.
@@ -135,8 +133,7 @@ pub struct Inputs {
     pub tab_scroll: playlist_view::TabScroll,
     /// The playlist waiting for Close to be confirmed.
     pub closing: Option<PlaylistId>,
-    /// The tab waiting for Stop syncing, or Remove from Spotify, to be
-    /// confirmed.
+    /// The tab waiting for Remove from Spotify to be confirmed.
     pub untying: Option<PlaylistId>,
     /// Songs waiting for the Spotify playlist they are copied to.
     pub spotify_pick: Option<spotify_picker::Picker>,
@@ -234,7 +231,6 @@ pub fn draw(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions
     // takes the keys before anything else can.
     let announcing = inputs.closing.is_none()
         && inputs.untying.is_none()
-        && view.sync_name_taken.is_none()
         && inputs.renaming.is_none()
         && inputs.spotify_pick.is_none()
         && !inputs.help

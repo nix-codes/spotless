@@ -7,9 +7,8 @@
 //! REM takes them out on Spotify, and UNDO or Ctrl+Z puts them back. A playlist
 //! itself is deleted, or unfollowed if it's someone else's, from its
 //! menu, the button beside its name or Shift+Delete in the list; UNDO
-//! puts it back. Spotless's synced playlists are listed apart, under
-//! SYNCED. Double-click on one of them or of the account's own opens it
-//! as a tab (kept the same as it), or shows its tab, marked OPEN.
+//! puts it back. Double-click on one opens it as a tab (kept the same as
+//! it), or shows its tab, marked OPEN.
 
 use std::collections::BTreeSet;
 
@@ -87,7 +86,7 @@ pub(super) fn draw(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut 
     // TAB or SHOW TAB). Taken before the field takes it as Enter.
     if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter))
         && let Some(playlist) = open.and_then(|uri| playlists.iter().find(|p| p.uri == uri))
-        && let Some(open_tab) = open_tab(view, playlist)
+        && let Some(open_tab) = open_tab(playlist)
     {
         actions.push(open_tab);
         actions.push(BrowseAction::CloseBrowse);
@@ -141,18 +140,16 @@ fn playlist_list(
         .iter()
         .filter(|p| p.name.to_lowercase().contains(&finding))
         .collect();
-    // As the list draws them: Liked Songs, synced, mine, followed.
-    let synced = |p: &SpotifyPlaylist| view.library.synced_seen.contains(&p.uri);
+    // As the list draws them: Liked Songs, mine, followed.
     let order: Vec<&SpotifyPlaylist> = shown
         .iter()
         .filter(|p| p.uri == LIKED_SONGS)
-        .chain(shown.iter().filter(|p| p.uri != LIKED_SONGS && synced(p)))
         .chain(
             shown
                 .iter()
-                .filter(|p| p.uri != LIKED_SONGS && p.owner.is_none() && !synced(p)),
+                .filter(|p| p.uri != LIKED_SONGS && p.owner.is_none()),
         )
-        .chain(shown.iter().filter(|p| p.owner.is_some() && !synced(p)))
+        .chain(shown.iter().filter(|p| p.owner.is_some()))
         .copied()
         .collect();
     // Enter leaves the field (it lets go of the keyboard itself) for the
@@ -230,17 +227,14 @@ fn playlist_list(
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             // Liked Songs on its own above the rest, under a line: it
             // isn't a playlist of the account's and is ordered by Spotify.
-            // Spotless's synced playlists apart: the Spotless folder's.
             let group = |keep: &dyn Fn(&SpotifyPlaylist) -> bool| -> Vec<&&SpotifyPlaylist> {
                 order.iter().filter(|p| keep(p)).collect()
             };
             let liked = group(&|p| p.uri == LIKED_SONGS);
-            let in_sync = group(&|p| p.uri != LIKED_SONGS && synced(p));
-            let mine = group(&|p| p.uri != LIKED_SONGS && p.owner.is_none() && !synced(p));
-            let followed = group(&|p| p.owner.is_some() && !synced(p));
+            let mine = group(&|p| p.uri != LIKED_SONGS && p.owner.is_none());
+            let followed = group(&|p| p.owner.is_some());
             for (title, group) in [
                 (None, liked),
-                (Some("SYNCED"), in_sync),
                 (Some("YOURS"), mine),
                 (Some("FOLLOWED"), followed),
             ] {
@@ -289,15 +283,9 @@ fn playlist_list(
                         palette.dim,
                     );
                     let mut end = count.left() - 6.0;
-                    // Synced: open as a tab, or closed here.
-                    let synced = synced(playlist);
-                    let tab = view.library.synced(&playlist.uri).map(|list| list.id);
-                    if synced {
-                        theme::sync_mark(painter, pos2(end - 4.0, rect.center().y), palette.dim);
-                        end -= 13.0;
-                    }
-                    let opened =
-                        (view.library.synced(&playlist.uri)).filter(|list| list.on_spotify());
+                    // Open as a tab: its cloud.
+                    let opened = view.library.synced(&playlist.uri);
+                    let tab = opened.map(|list| list.id);
                     if let Some(list) = opened {
                         let at = pos2(end - 5.0, rect.center().y);
                         theme::spotify_mark(painter, at, palette.dim, !list.read_only());
@@ -338,7 +326,7 @@ fn playlist_list(
                     }
                     let unlistable = view.browse.unlistable(&playlist.uri);
                     let shareable = link(&playlist.uri).is_some();
-                    let opens = open_tab(view, playlist);
+                    let opens = open_tab(playlist);
                     let open_tab = || {
                         opens
                             .clone()
@@ -350,27 +338,21 @@ fn playlist_list(
                             actions.push(action);
                         }
                     }
-                    let response = match (synced, tab, &opens) {
-                        (_, _, None) => response,
-                        (true, Some(_), _) => {
-                            response.on_hover_text("Synced, open as a tab: double-click to show it")
-                        }
-                        (true, None, _) => response
-                            .on_hover_text("Synced, closed here: double-click to open it as a tab"),
-                        (false, Some(_), _) => {
+                    let response = match (tab, &opens) {
+                        (_, None) => response,
+                        (Some(_), _) => {
                             response.on_hover_text("Open as a tab: double-click to show it")
                         }
-                        (false, None, _) => response.on_hover_text(
+                        (None, _) => response.on_hover_text(
                             "Double-click to open it as a tab, kept the same as it both ways",
                         ),
                     };
                     if unlistable || shareable || opens.is_some() {
                         response.context_menu(|ui| {
                             if opens.is_some() {
-                                let name = match (tab, synced) {
-                                    (Some(_), _) => "Show its tab",
-                                    (None, true) => "Open as synced tab",
-                                    (None, false) => "Open as tab",
+                                let name = match tab {
+                                    Some(_) => "Show its tab",
+                                    None => "Open as tab",
                                 };
                                 let label = RichText::new(name).monospace().size(11.0);
                                 let button = egui::Button::new(label).frame_when_inactive(false);
@@ -432,18 +414,11 @@ fn lock(painter: &egui::Painter, c: Pos2, color: Color32) {
     painter.add(egui::Shape::line(points, Stroke::new(1.3, color)));
 }
 
-/// What opens `playlist` as a tab, or shows its tab: one of the Spotless
-/// folder's opens synced, any other on Spotify (someone else's
-/// read-only). Liked Songs doesn't open (yet).
-fn open_tab(view: &View, playlist: &SpotifyPlaylist) -> Option<Action> {
+/// What opens `playlist` as a tab on Spotify (someone else's read-only),
+/// or shows its tab. Liked Songs doesn't open (yet).
+fn open_tab(playlist: &SpotifyPlaylist) -> Option<Action> {
     let (uri, name) = (playlist.uri.clone(), playlist.name.clone());
-    if view.library.synced_seen.contains(&playlist.uri) {
-        Some(Action::Sync(SyncAction::OpenSynced(uri, name)))
-    } else if playlist.uri != LIKED_SONGS {
-        Some(Action::Sync(SyncAction::OpenAsTab(uri, name)))
-    } else {
-        None
-    }
+    (playlist.uri != LIKED_SONGS).then_some(Action::Sync(SyncAction::OpenAsTab(uri, name)))
 }
 
 /// What taking a playlist out of the account's list does to it.
@@ -464,23 +439,20 @@ fn songs_pane(ui: &mut Ui, view: &View, nav: &mut Nav, uri: &str, actions: &mut 
     ui.horizontal(|ui| {
         let name = playlist.map_or("Spotify playlist", |p| p.name.as_str());
         ui.label(RichText::new(name).size(18.0).color(palette.current));
-        let synced = view.library.synced_seen.iter().any(|seen| seen == uri);
         let tab = view.library.synced(uri);
         let tag = match playlist.and_then(|p| p.owner.as_ref()) {
             Some(owner) => format!("BY {} · READ ONLY", owner.to_uppercase()),
-            None if synced => "SYNCED".into(),
             None => "YOURS".into(),
         };
         ui.label(RichText::new(tag).monospace().size(10.0).color(palette.dim));
-        if let Some(open) = playlist.and_then(|playlist| open_tab(view, playlist)) {
-            let (label, hint) = match (tab, synced) {
-                (Some(_), _) => ("SHOW TAB", "Shows its tab (Ctrl+Enter)"),
-                (None, true) => ("OPEN AS TAB", "Opens it as a synced tab again (Ctrl+Enter)"),
-                (None, false) if playlist.is_some_and(|p| p.owner.is_some()) => (
+        if let Some(open) = playlist.and_then(open_tab) {
+            let (label, hint) = match tab {
+                Some(_) => ("SHOW TAB", "Shows its tab (Ctrl+Enter)"),
+                None if playlist.is_some_and(|p| p.owner.is_some()) => (
                     "OPEN AS TAB",
                     "Opens it as a read-only tab, kept the same as it (Ctrl+Enter)",
                 ),
-                (None, false) => (
+                None => (
                     "OPEN AS TAB",
                     "Opens it as a tab, kept the same as it both ways (Ctrl+Enter)",
                 ),
@@ -496,10 +468,6 @@ fn songs_pane(ui: &mut Ui, view: &View, nav: &mut Nav, uri: &str, actions: &mut 
         }
         if let Some(playlist) = playlist.filter(|p| browse.unlistable(&p.uri)) {
             let (label, hint) = match playlist.owner {
-                None if synced => (
-                    "DELETE",
-                    "Deletes this playlist on Spotify, so on every device",
-                ),
                 None => ("DELETE", "Deletes this playlist on Spotify"),
                 Some(_) => (
                     "UNFOLLOW",

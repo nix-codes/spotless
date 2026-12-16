@@ -1,10 +1,10 @@
-//! Synced playlists: kept on Spotify too, the same on every device.
+//! Playlists on Spotify: a tab kept the same as a Spotify playlist.
 //!
-//! A synced playlist's songs are a private Spotify playlist's, each known
-//! by the ID Spotify gives it there ([`ItemId`]). Where it's up to (its
-//! song; Q marks stay on each device) is written in that playlist's
-//! description ([`Position`]), as Spotify keeps no data of Spotless's
-//! own. Edits, here and on the other devices, meet in [`merge`]: what
+//! Its songs are the Spotify playlist's, each known by the ID Spotify
+//! gives it there ([`ItemId`]). On all the account's devices, where it's
+//! up to (its song; Q marks stay on each device) is written in its
+//! metadata playlist's description ([`Position`]), as Spotify keeps no
+//! data of Spotless's own. Edits, here and on the other devices, meet in [`merge`]: what
 //! Spotify has now, with this device's changes since the songs were last
 //! the same ([`Link::base`]) made again on it, each by song ID, so it
 //! makes no odds whether they were made online or off.
@@ -32,29 +32,11 @@ impl ItemId {
     }
 }
 
-/// Which kind of tie to Spotify a playlist has.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LinkKind {
-    /// Synced: its Spotify playlist is Spotless's own, in the Spotless
-    /// folder, and its description holds the position.
-    #[default]
-    Synced,
-    /// Opened from the account's playlists as a tab: one of the user's
-    /// own, whose description Spotless never touches, the position
-    /// staying on each device. Saved under a key of its own (`spotify`),
-    /// so that a Spotless older than it, not knowing the key, keeps the
-    /// tab as a plain one rather than take it for synced.
-    Opened,
-}
-
 /// What ties a playlist to its Spotify playlist.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
-    /// The Spotify playlist's URI.
+    /// The Spotify playlist's URI; empty while it's being put there.
     pub uri: String,
-    /// Its kind: told by the key it's saved under, not saved in it.
-    #[serde(skip)]
-    pub kind: LinkKind,
     /// Its name when the songs were last the same here and there: a name
     /// changed since is this device's to send, else Spotify's to take.
     #[serde(default)]
@@ -71,16 +53,15 @@ pub struct Link {
     /// written again and an older one doesn't win.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
-    /// The account whose Spotless folder it was seen in (synced), or that
-    /// opened it (opened): only that account's word that it was deleted
-    /// takes it away.
+    /// The account that opened it: only that account's word that it was
+    /// deleted takes it away, and only it puts it on all its devices.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
     /// Someone else's playlist the account follows, opened as a tab: it
     /// takes Spotify's changes and sends none, being read-only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub followed: bool,
-    /// On all the account's devices (opened ones only): its metadata
+    /// On all the account's devices: its metadata
     /// playlist in the [spotless-sync] folder, by URI, whose description
     /// holds the position. Empty while it's being made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,17 +77,32 @@ impl Link {
     pub fn opened(uri: String, name: String, account: String) -> Self {
         Self {
             uri,
-            kind: LinkKind::Opened,
             name,
             account,
             ..Self::default()
         }
     }
 
-    /// Its position is kept on Spotify: a synced one's in its
-    /// description, one on all devices' in its metadata playlist's.
+    /// Its position is kept on Spotify, in its metadata playlist's
+    /// description: it's on all devices.
     pub fn keeps_position(&self) -> bool {
-        self.kind == LinkKind::Synced || self.meta_uri().is_some()
+        self.meta_uri().is_some()
+    }
+
+    /// A synced playlist's link, as a Spotless before playlists on Spotify
+    /// saved it (its playlist in the Spotless folder, its position in its
+    /// description), moved to the link of a playlist on Spotify on all
+    /// devices: its metadata playlist is made once signed in. Nothing on
+    /// Spotify is moved or removed; its description is no longer written.
+    pub fn moved(self) -> Self {
+        Self {
+            meta: Some(String::new()),
+            // Written again, in the metadata playlist.
+            position: None,
+            followed: false,
+            by_folder: false,
+            ..self
+        }
     }
 
     /// Its metadata playlist's URI, once made.
@@ -115,7 +111,8 @@ impl Link {
     }
 }
 
-/// Where a synced playlist is up to, as its description holds it.
+/// Where a playlist on all devices is up to, as its metadata playlist's
+/// description holds it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Position {
     /// The cursor's song; None for an empty playlist.
@@ -197,8 +194,7 @@ impl Position {
         format!("{META_NOTE} {}", self.encode())
     }
 
-    /// The position in a description, a synced playlist's or a metadata
-    /// playlist's: its last word.
+    /// The position in a metadata playlist's description: its last word.
     pub fn from_description(text: &str) -> Option<Self> {
         Self::decode(text.split_whitespace().last()?)
     }

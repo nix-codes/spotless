@@ -324,11 +324,11 @@ pub struct Tab {
     pub duration_ms: u64,
     /// The Spotify tab, rather than a playlist.
     pub spotify: bool,
-    /// A synced playlist's: how it stands. None for any other.
+    /// A tab on Spotify's: how it stands. None for any other.
     pub sync: Option<TabSync>,
 }
 
-/// How a synced playlist stands, for its tab's mark.
+/// How a tab on Spotify stands, for its tab's mark.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum TabSync {
     /// The same as on the other devices.
@@ -344,9 +344,6 @@ pub struct Tabs {
     pub tabs: Vec<Tab>,
     /// The playlist shown.
     pub viewed: u64,
-    /// A playlist not synced because the Spotless folder has its name:
-    /// renamed, it's synced; or ReplaceSynced, or DismissSyncNameTaken.
-    pub sync_name_taken: Option<u64>,
     /// The playlist UNDO can put back as it was before its last sort or
     /// shuffle (UndoReorder).
     pub reorder_undone: Option<u64>,
@@ -374,7 +371,7 @@ pub(crate) fn tabs(state: &State) -> Tabs {
                     songs: count(list.len()),
                     duration_ms: duration(list),
                     spotify: false,
-                    sync: list.synced().then(|| match state.sync.get(&id) {
+                    sync: list.on_spotify().then(|| match state.sync.get(&id) {
                         Some(SyncStatus::Waiting) => TabSync::Waiting,
                         Some(SyncStatus::Failed(reason)) => TabSync::Failed {
                             reason: reason.clone(),
@@ -385,7 +382,6 @@ pub(crate) fn tabs(state: &State) -> Tabs {
             })
             .collect(),
         viewed: state.viewed.0,
-        sync_name_taken: state.sync_name_taken.map(|id| id.0),
         reorder_undone: state.reorder_undone().map(|id| id.0),
     }
 }
@@ -1062,9 +1058,7 @@ pub struct SpotifyPlaylist {
     pub liked: bool,
     /// Only the account, and those it's shared with, see it.
     pub private: bool,
-    /// One of Spotless's synced playlists, the Spotless folder's.
-    pub synced: bool,
-    /// Synced and open as a tab here.
+    /// Open as a tab here.
     pub open: bool,
 }
 
@@ -1122,7 +1116,6 @@ fn your_spotify(state: &State) -> YourSpotify {
                 owner: p.owner.clone(),
                 liked: p.uri == spotless_core::spotify::LIKED_SONGS,
                 private: p.private,
-                synced: state.library.synced_seen.contains(&p.uri),
                 open: state.library.synced(&p.uri).is_some(),
             };
             // As the desktop lists them: the account's own, then followed.

@@ -19,8 +19,8 @@
 //! (run with `RUST_LOG=librespot_core::dealer=debug` to see those nobody
 //! asked for too); another changes the playlist's description, then adds
 //! a song, and the listener says what arrived and when.
-//! `synced`: `spotify::synced` against Spotify: makes two playlists in
-//! the Spotless folder (making it), reads them with their songs' IDs,
+//! `synced`: `spotify::synced` against Spotify: makes two private
+//! playlists, reads them with their songs' IDs,
 //! moves songs both ways, removes and adds in one change, sends a change
 //! on a stale revision, and sets the position.
 //! `reorder`: can one change reorder a whole synced playlist? Makes one
@@ -40,7 +40,6 @@
 //!   cargo run -p spotless-core --features probes --example sync_probe -- description
 //!   cargo run -p spotless-core --features probes --example sync_probe -- push
 //!   cargo run -p spotless-core --features probes --example sync_probe -- synced
-//!   cargo run -p spotless-core --features probes --example sync_probe -- folder
 //!   cargo run -p spotless-core --features probes --example sync_probe -- reorder
 //!   cargo run -p spotless-core --features probes --example sync_probe -- control spotify:playlist:…
 //!   cargo run -p spotless-core --features probes --example sync_probe -- gone
@@ -77,11 +76,6 @@ async fn main() -> Result<()> {
         Some("synced") => synced_side().await,
         Some("reorder") => reorder().await,
         Some("gone") => gone().await,
-        Some("folder") => {
-            let s = session().await?;
-            println!("{:?}", synced::folder(&s).await?);
-            Ok(())
-        }
         Some("variants") => variants(args.get(1).context("variants needs the URI")?).await,
         _ => bail!("list, or clean"),
     }
@@ -587,9 +581,6 @@ async fn clean() -> Result<()> {
             println!("took out {}", playlist.uri);
         }
     }
-    if synced::remove_empty_folder(&session).await? {
-        println!("took out the empty Spotless folder");
-    }
     Ok(())
 }
 
@@ -617,14 +608,8 @@ async fn synced_side() -> Result<()> {
     );
     println!("songs a={a} b={b} c={c} d={d}");
 
-    let uri = made(synced::create(&s, NAME, &liked[..3], false).await?)?;
+    let uri = playlists::create(&s, NAME, true, &liked[..3]).await?;
     println!("made {uri}");
-    let folder = synced::folder(&s).await?.unwrap_or_default();
-    println!("folder: {folder:?}");
-    check(
-        "first is in the folder",
-        folder.iter().any(|(u, _)| *u == uri),
-    );
 
     let remote = synced::read(&s, &uri).await?;
     println!(
@@ -774,14 +759,8 @@ async fn synced_side() -> Result<()> {
     check("b d c", names(&now) == [b.as_str(), d.as_str(), c.as_str()]);
     check("description set", now.description == "s1:00:0:0:");
 
-    let second = made(synced::create(&s, SECOND, &[], false).await?)?;
-    let folder = synced::folder(&s).await?.unwrap_or_default();
-    println!("folder: {folder:?}");
-    check(
-        "second goes last in the same folder",
-        folder.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>()
-            == [uri.as_str(), second.as_str()],
-    );
+    let second = playlists::create(&s, SECOND, true, &[]).await?;
+    println!("made {second} too");
     Ok(())
 }
 
@@ -796,7 +775,7 @@ async fn reorder() -> Result<()> {
         .tracks()
         .map(|t| t.to_uri())
         .collect();
-    let uri = made(synced::create(&s, NAME, &[], false).await?)?;
+    let uri = playlists::create(&s, NAME, true, &[]).await?;
     playlists::add(&s, &uri, &songs).await?;
     println!("made {uri} with {} songs", songs.len());
 
@@ -844,7 +823,6 @@ async fn reorder() -> Result<()> {
         );
     }
     playlists::unlist(&s, &uri).await?;
-    synced::remove_empty_folder(&s).await?;
     println!("took it out");
     Ok(())
 }
@@ -863,13 +841,5 @@ fn playlist_id(uri: &str) -> Result<SpotifyId> {
     match SpotifyUri::from_uri(uri) {
         Ok(SpotifyUri::Playlist { id, .. }) => Ok(id),
         _ => bail!("not a Spotify playlist: {uri}"),
-    }
-}
-
-/// The URI of a playlist [`synced::create`] made.
-fn made(created: synced::Created) -> Result<String> {
-    match created {
-        synced::Created::Made(uri) => Ok(uri),
-        synced::Created::NameTaken => bail!("the Spotless folder has one by that name"),
     }
 }

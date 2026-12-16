@@ -151,21 +151,10 @@ pub enum PlaylistsAction {
     MoveTo(PlaylistId, PlaylistId, Vec<EntryId>),
 }
 
-/// Playlists kept the same on the account's other devices.
+/// Playlists on Spotify: tabs kept the same as a Spotify playlist, and
+/// on all the account's devices.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SyncAction {
-    /// Syncs a playlist, keeping it the same on the account's other
-    /// devices, or stops: its Spotify playlist is deleted, and it stays
-    /// here only (the other devices keep theirs, not synced).
-    SetSync(PlaylistId, bool),
-    /// Syncs a playlist whose name the Spotless folder has already,
-    /// deleting that one first (its devices keep it, not synced).
-    ReplaceSynced(PlaylistId),
-    /// The question of a name taken in the Spotless folder goes unanswered.
-    DismissSyncNameTaken,
-    /// Opens a playlist of the Spotless folder as a synced tab, by URI and
-    /// name, or shows it if it's open.
-    OpenSynced(String, String),
     /// Opens one of the account's Spotify playlists as a tab, by URI and
     /// name, kept the same as it both ways; or shows it if it's open.
     OpenAsTab(String, String),

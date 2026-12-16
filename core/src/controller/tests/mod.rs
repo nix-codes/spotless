@@ -59,6 +59,21 @@ impl Rig {
         }
     }
 
+    /// The app started again, on the files this one saved (kept until
+    /// both are gone).
+    fn restart(&self) -> Self {
+        let paths = Paths::from_dirs(self.root.join("config"), self.root.join("cache")).unwrap();
+        let (backend, commands, events) = Backend::detached();
+        let settings = Settings::load(&paths);
+        let controller = Controller::with_backend(paths, settings, Arc::default(), Ok(backend));
+        Self {
+            controller,
+            commands,
+            events,
+            root: self.root.clone(),
+        }
+    }
+
     /// The backend tells this, and the controller takes it in.
     fn tell(&mut self, event: Event) {
         self.events.send(event).unwrap();

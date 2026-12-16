@@ -14,7 +14,7 @@ pub(crate) use order::Snapshot;
 pub use order::{Order, SortHeaders};
 
 use super::song::SongUri;
-use super::sync::{ItemId, Link, LinkKind, Position};
+use super::sync::{ItemId, Link, Position};
 
 /// Unique for the app's lifetime and persisted, so the same song added twice
 /// is two entries.
@@ -225,17 +225,17 @@ pub struct Playlist {
     headers_off: bool,
 }
 
-/// A playlist's link, saved under a key of its kind's (see
-/// [`LinkKind::Opened`]).
+/// A playlist's link, saved under `spotify`: a Spotless older than
+/// playlists on Spotify, not knowing the key, keeps the tab as a plain one.
+/// One saved by such a Spotless under `sync` (a synced playlist) is read
+/// moved ([`Link::moved`]).
 mod link_key {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use crate::model::sync::{Link, LinkKind};
+    use crate::model::sync::Link;
 
     #[derive(Serialize)]
     enum Saving<'a> {
-        #[serde(rename = "sync")]
-        Synced(&'a Link),
         #[serde(rename = "spotify")]
         Opened(&'a Link),
     }
@@ -249,21 +249,13 @@ mod link_key {
     }
 
     pub fn serialize<S: Serializer>(link: &Option<Link>, serializer: S) -> Result<S::Ok, S::Error> {
-        link.as_ref()
-            .map(|link| match link.kind {
-                LinkKind::Synced => Saving::Synced(link),
-                LinkKind::Opened => Saving::Opened(link),
-            })
-            .serialize(serializer)
+        link.as_ref().map(Saving::Opened).serialize(serializer)
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Link>, D::Error> {
         Ok(Option::<Saved>::deserialize(deserializer)?.map(|saved| match saved {
-            Saved::Synced(link) => link,
-            Saved::Opened(link) => Link {
-                kind: LinkKind::Opened,
-                ..link
-            },
+            Saved::Synced(link) => link.moved(),
+            Saved::Opened(link) => link,
         }))
     }
 }
@@ -309,9 +301,7 @@ impl Playlist {
             .retain(|id| seen.contains(id) && marked.insert(*id));
         // Put on Spotify as the app closed, its playlist never known here:
         // it stays local.
-        if (self.sync.as_ref())
-            .is_some_and(|link| link.kind == LinkKind::Opened && link.uri.is_empty())
-        {
+        if (self.sync.as_ref()).is_some_and(|link| link.uri.is_empty()) {
             self.sync = None;
         }
     }
@@ -320,17 +310,10 @@ impl Playlist {
         &self.entries
     }
 
-    /// It's kept the same on the account's other devices.
-    pub fn synced(&self) -> bool {
-        self.sync.is_some()
-    }
-
-    /// It was opened from one of the account's Spotify playlists, and is
-    /// kept the same as it (not one of the Spotless folder's).
+    /// It's kept the same as a Spotify playlist, opened from it or put
+    /// there.
     pub fn on_spotify(&self) -> bool {
-        self.sync
-            .as_ref()
-            .is_some_and(|link| link.kind == super::sync::LinkKind::Opened)
+        self.sync.is_some()
     }
 
     /// On all the account's devices: whether its metadata playlist is made
@@ -632,22 +615,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_link_is_saved_under_its_kinds_key() {
-        use crate::model::sync::LinkKind;
+    fn a_link_is_saved_under_the_spotify_key() {
         let mut list = list(1);
         let saved = serde_json::to_value(&list).unwrap();
         assert!(saved.get("sync").is_none() && saved.get("spotify").is_none());
         assert_eq!(serde_json::from_value::<Playlist>(saved).unwrap().sync, None);
-
-        list.sync = Some(Link {
-            uri: "spotify:playlist:a".into(),
-            ..Link::default()
-        });
-        let saved = serde_json::to_value(&list).unwrap();
-        assert_eq!(saved["sync"]["uri"], "spotify:playlist:a");
-        assert!(saved.get("spotify").is_none());
-        let read: Playlist = serde_json::from_value(saved).unwrap();
-        assert_eq!(read.sync.unwrap().kind, LinkKind::Synced);
 
         list.sync = Some(Link::opened(
             "spotify:playlist:b".into(),
@@ -659,7 +631,6 @@ pub(crate) mod tests {
         assert!(saved.get("sync").is_none());
         let read: Playlist = serde_json::from_value(saved).unwrap();
         assert_eq!(read.sync, list.sync);
-        assert_eq!(read.sync.unwrap().kind, LinkKind::Opened);
         assert!(saved_read_only(&list).is_none());
 
         // Someone else's: read-only once read again.
@@ -667,6 +638,36 @@ pub(crate) mod tests {
         assert_eq!(saved_read_only(&list), Some(true));
         let read: Playlist = serde_json::from_value(serde_json::to_value(&list).unwrap()).unwrap();
         assert!(read.read_only());
+    }
+
+    #[test]
+    fn a_synced_playlist_is_read_moved_to_one_on_spotify_on_all_devices() {
+        // As a Spotless before playlists on Spotify saved it.
+        let mut saved = serde_json::to_value(list(2)).unwrap();
+        saved["sync"] = serde_json::json!({
+            "uri": "spotify:playlist:a",
+            "name": "Test",
+            "revision": "0a",
+            "base": ["01", "02"],
+            "position": {"song": "02", "resume_s": 0, "saved_at": 7, "marks": []},
+            "account": "me",
+        });
+        let read: Playlist = serde_json::from_value(saved).unwrap();
+        let link = read.sync.as_ref().unwrap();
+        assert_eq!(link.uri, "spotify:playlist:a");
+        assert_eq!((link.name.as_str(), link.revision.as_str()), ("Test", "0a"));
+        assert_eq!(link.base, [ItemId("01".into()), ItemId("02".into())]);
+        assert_eq!(link.account, "me");
+        // Its metadata playlist waits to be made, the position to be
+        // written there.
+        assert_eq!(link.meta.as_deref(), Some(""));
+        assert_eq!(link.position, None);
+        assert!(read.on_spotify() && !read.read_only());
+        assert_eq!(read.everywhere(), Some(false));
+        // Saved again under the new key.
+        let saved = serde_json::to_value(&read).unwrap();
+        assert!(saved.get("sync").is_none());
+        assert_eq!(saved["spotify"]["meta"], "");
     }
 
     fn saved_read_only(list: &Playlist) -> Option<bool> {

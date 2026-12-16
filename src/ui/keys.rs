@@ -119,7 +119,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Shift+Insert", "Add all shown (ADD ALL)"),
             ("Delete", "Remove from the playlist"),
             ("Shift+Delete", "Delete / unfollow a playlist"),
-            ("Ctrl+Enter", "Open a synced playlist as a tab"),
+            ("Ctrl+Enter", "Open a Spotify playlist as a tab"),
             ("Ctrl+A", "Select all of a Spotify playlist"),
             ("/", "Find in the results or the releases"),
             ("Ctrl+Z", "Undo a removal on Spotify"),
@@ -382,7 +382,8 @@ fn screens(i: &mut InputState, view: &View, inputs: &mut Inputs, actions: &mut A
         }
     }
     if !browsing && take(i, Modifiers::COMMAND, Key::W) {
-        if view.playlist.is_empty() || view.playlist.synced() || current == PlaylistId::SPOTIFY {
+        if view.playlist.is_empty() || view.playlist.on_spotify() || current == PlaylistId::SPOTIFY
+        {
             actions.push(PlaylistsAction::ClosePlaylist(current));
         } else {
             inputs.closing = Some(current);

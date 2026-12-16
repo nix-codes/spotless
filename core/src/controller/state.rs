@@ -69,12 +69,8 @@ pub struct State {
     /// The player is the queue's: it was started last, before any local
     /// song. Paused, the queue keeps it until a local song plays.
     pub spotify_owns: bool,
-    /// How each synced playlist stands, once it has been sent or read.
+    /// How each playlist on Spotify stands, once it has been sent or read.
     pub sync: HashMap<PlaylistId, SyncStatus>,
-    /// A playlist that wasn't synced because the Spotless folder has one
-    /// by its name: asked whether to rename it or replace that one. It's
-    /// synced once renamed.
-    pub sync_name_taken: Option<PlaylistId>,
 }
 
 impl State {

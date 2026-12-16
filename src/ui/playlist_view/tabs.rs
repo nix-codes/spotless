@@ -30,7 +30,7 @@ const NAME_FONT: FontId = FontId::proportional(12.5);
 const COUNT_FONT: FontId = FontId::monospace(9.0);
 /// Room in a tab for ▶ and for ✕.
 const PLAY_WIDTH: f32 = 12.0;
-/// A synced tab's mark, and the gaps either side.
+/// The cloud of a tab on Spotify, and the gaps either side.
 const SYNC_WIDTH: f32 = 14.0;
 /// The ⇅ after the cloud of a tab on all devices.
 const EVERYWHERE_WIDTH: f32 = 10.0;
@@ -62,7 +62,6 @@ pub(super) fn tab_bar(
                 count: queue.len(),
                 own: false,
                 sync: None,
-                on_spotify: false,
                 made: false,
                 read_only: false,
                 everywhere: None,
@@ -72,12 +71,11 @@ pub(super) fn tab_bar(
                 name: &list.name,
                 count: list.len(),
                 own: true,
-                sync: list.synced().then(|| match view.sync.get(&id) {
+                sync: list.on_spotify().then(|| match view.sync.get(&id) {
                     Some(SyncStatus::Waiting) => Sync::Waiting,
                     Some(SyncStatus::Failed(_)) => Sync::Failed,
                     Some(SyncStatus::UpToDate) | None => Sync::UpToDate,
                 }),
-                on_spotify: list.on_spotify(),
                 made: list.on_spotify_made(),
                 read_only: list.read_only(),
                 everywhere: list.everywhere(),
@@ -372,11 +370,8 @@ struct Tab<'a> {
     /// A playlist of Spotless's own, rather than Spotify's queue: it can be
     /// renamed, moved and closed (not Default).
     own: bool,
-    /// Synced: how it stands (None: not synced).
+    /// On Spotify (the cloud): how it stands (None: a local tab).
     sync: Option<Sync>,
-    /// Opened from one of the account's Spotify playlists, rather than
-    /// synced through the Spotless folder: the cloud, not ⇅.
-    on_spotify: bool,
     /// On Spotify, its playlist made there: not still being put there.
     made: bool,
     /// Someone else's Spotify playlist: its songs and name stay as they
@@ -387,7 +382,7 @@ struct Tab<'a> {
     everywhere: Option<bool>,
 }
 
-/// A synced tab's mark.
+/// The cloud's colour: how a tab on Spotify stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sync {
     UpToDate,
@@ -508,11 +503,7 @@ fn tab(
             Sync::Failed => theme::WARNING,
         };
         let at = pos2(after + SYNC_WIDTH / 2.0, rect.center().y);
-        if list.on_spotify {
-            theme::spotify_mark(painter, at, color, !list.read_only);
-        } else {
-            theme::sync_mark(painter, at, color);
-        }
+        theme::spotify_mark(painter, at, color, !list.read_only);
         after += SYNC_WIDTH;
         if let Some(made) = list.everywhere {
             let color = if made { color } else { palette.dim };
@@ -573,7 +564,7 @@ fn tab(
 
     let close = |inputs: &mut Inputs, actions: &mut Actions| {
         // Closing the Spotify tab loses nothing: the queue is the account's,
-        // nor a synced one, which stays on Spotify.
+        // nor a tab on Spotify, whose playlist stays there.
         if list.count == 0 || !list.own || list.sync.is_some() {
             actions.push(PlaylistsAction::ClosePlaylist(list.id));
         } else {
@@ -585,9 +576,9 @@ fn tab(
             if !list.read_only && item(ui, "Rename", true).clicked() {
                 inputs.renaming = Some((list.id, list.name.to_string()));
             }
-            let synced = list.sync.is_some();
+            let on_spotify = list.sync.is_some();
             let signed_in = matches!(view.session, SessionState::Ready { .. });
-            if list.on_spotify {
+            if on_spotify {
                 let on = list.everywhere.is_some();
                 // What a click does; ⇅ on the tab says how it stands.
                 let label = if on {
@@ -622,27 +613,13 @@ fn tab(
                 {
                     actions.push(SyncAction::RemoveFromSpotify(list.id));
                 }
-            } else if list.on_spotify {
+            } else if on_spotify {
                 let hint = if signed_in {
                     "Deletes its playlist on Spotify: the tab stays, only here"
                 } else {
                     "Sign in to remove its playlist from Spotify"
                 };
                 if item(ui, "Remove from Spotify…", signed_in && list.made)
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    inputs.untying = Some(list.id);
-                }
-            } else if synced {
-                // Synced through the Spotless folder: until they're moved
-                // to [spotless-sync].
-                let hint = if signed_in {
-                    "Keeps it only here: it's taken off your other devices"
-                } else {
-                    "Sign in to stop syncing it"
-                };
-                if item(ui, "Stop syncing", signed_in)
                     .on_hover_text(hint)
                     .clicked()
                 {
@@ -721,17 +698,12 @@ fn tab(
     let hint = if !list.own {
         "The account's queue, as Spotify plays it. Closed, Spotless leaves Spotify Connect; + opens it again. Drag to move".to_string()
     } else {
-        let kind = if list.on_spotify {
-            "On Spotify"
-        } else {
-            "Synced"
-        };
         let sync = match (list.sync, view.sync.get(&list.id)) {
             (None, _) => String::new(),
-            (Some(Sync::Waiting), _) => format!("{kind}: changes wait to be sent.\n"),
+            (Some(Sync::Waiting), _) => "On Spotify: changes wait to be sent.\n".into(),
             (Some(Sync::Failed), Some(SyncStatus::Failed(why))) => {
                 return response.on_hover_text_at_pointer(format!(
-                    "{kind}, but Spotify refused a change: {why}\nDouble-click to rename, drag to move"
+                    "On Spotify, but Spotify refused a change: {why}\nDouble-click to rename, drag to move"
                 ));
             }
             (Some(_), _) if list.read_only => {
@@ -740,15 +712,12 @@ fn tab(
                      Duplicate it to change it.\nDrag to move",
                 );
             }
-            (Some(_), _) if list.on_spotify && list.everywhere.is_some() => {
+            (Some(_), _) if list.everywhere.is_some() => {
                 "On Spotify, on all your devices: kept the same as your playlist there, \
                  both ways, and open at the same song.\n"
                     .into()
             }
-            (Some(_), _) if list.on_spotify => {
-                "On Spotify: kept the same as your playlist there, both ways.\n".into()
-            }
-            (Some(_), _) => "Synced: the same on your other devices.\n".into(),
+            (Some(_), _) => "On Spotify: kept the same as your playlist there, both ways.\n".into(),
         };
         format!("{sync}Double-click to rename, drag to move")
     };
@@ -829,89 +798,11 @@ pub(super) fn confirm_close(ui: &Ui, view: &View, inputs: &mut Inputs, actions: 
     }
 }
 
-/// Stop syncing takes the playlist off the other devices, and Remove from
-/// Spotify deletes it there, so they're asked first.
-pub(super) fn confirm_unsync(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
-    let Some(list) = inputs.untying.and_then(|id| view.library.get(id)) else {
-        inputs.untying = None;
-        return;
-    };
-    if list.on_spotify() {
-        return confirm_remove(ui, view, inputs, actions);
-    }
-    let palette = view.palette;
-    let buttons = [("STOP SYNCING", "Enter"), ("CANCEL", "Esc")];
-    let answer = dialog::show(ui, &palette, Id::new("stop-syncing"), &buttons, |ui| {
-        ui.set_max_width(340.0);
-        ui.label(
-            RichText::new(format!("Stop syncing “{}”?", list.name))
-                .size(15.0)
-                .color(palette.current),
-        );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(
-                "It stays here, on this device only, and is taken off your other devices.",
-            )
-            .color(palette.chrome),
-        );
-    });
-    if answer == Answer::Chose(0) {
-        actions.push(SyncAction::SetSync(list.id, false));
-    }
-    if answer != Answer::Waiting {
-        inputs.untying = None;
-    }
-}
-
-/// A playlist wasn't synced, the Spotless folder having one by its name:
-/// RENAME opens its tab's name field (it's synced once renamed), REPLACE IT
-/// deletes that one first. Hidden while the name is typed.
-pub(super) fn confirm_sync(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
-    let Some(list) = view.sync_name_taken.and_then(|id| view.library.get(id)) else {
-        return;
-    };
-    if inputs.renaming.is_some() {
-        return;
-    }
-    let palette = view.palette;
-    let buttons = [
-        ("RENAME", "Enter"),
-        (
-            "REPLACE IT",
-            "Deletes the one on Spotify, then syncs this one",
-        ),
-        ("CANCEL", "Esc"),
-    ];
-    let answer = dialog::show(ui, &palette, Id::new("sync-name-taken"), &buttons, |ui| {
-        ui.set_max_width(360.0);
-        ui.label(
-            RichText::new(format!("Sync “{}”?", list.name))
-                .size(15.0)
-                .color(palette.current),
-        );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(format!(
-                "A synced playlist called “{}” is already on Spotify. Rename this one, \
-                 or replace that one: it goes from your other devices too.",
-                list.name
-            ))
-            .color(palette.chrome),
-        );
-    });
-    match answer {
-        Answer::Chose(0) => inputs.renaming = Some((list.id, list.name.to_string())),
-        Answer::Chose(1) => actions.push(SyncAction::ReplaceSynced(list.id)),
-        Answer::Waiting => {}
-        _ => actions.push(SyncAction::DismissSyncNameTaken),
-    }
-}
-
 /// Remove from Spotify deletes the tab's playlist there, so it's asked
 /// first; UNDO puts it back.
-fn confirm_remove(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
+pub(super) fn confirm_remove(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {
     let Some(list) = inputs.untying.and_then(|id| view.library.get(id)) else {
+        inputs.untying = None;
         return;
     };
     let palette = view.palette;
@@ -999,7 +890,6 @@ mod tests {
             stop_after: false,
             library,
             sync: &std::collections::HashMap::new(),
-            sync_name_taken: None,
             tabs: &tabs,
             playing_list: None,
             spotify: spotify.then_some(&queue),

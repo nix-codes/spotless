@@ -160,28 +160,15 @@ pub(crate) enum Command {
         )]
         SpotifyRequest,
     ),
-    /// Syncs a synced playlist; answered with `Event::Synced`.
+    /// Syncs a playlist on Spotify; answered with `Event::Synced`.
     Sync {
         list: PlaylistId,
         job: synced::Job,
-    },
-    /// Makes a playlist's Spotify playlist, in the Spotless folder, as it
-    /// starts being synced; answered with `Event::SyncCreated`.
-    CreateSynced {
-        list: PlaylistId,
-        name: String,
-        /// Deletes the folder's playlists by that name first, rather than
-        /// making none (`Event::SyncNameTaken`).
-        replace: bool,
     },
     /// Makes an empty private playlist by this name, first in the
     /// account's list, for tab `list` to be put on Spotify; answered with
     /// `Event::PutOnSpotify`.
     PutOnSpotify { list: PlaylistId, name: String },
-    /// The Spotless folder's playlists, and which of `linked` (the
-    /// playlists synced here) Spotify says were deleted; answered with
-    /// `Event::SyncFolder`.
-    SyncFolder { linked: Vec<String> },
     /// Puts playlist `real`, tab `list`'s, on all the account's devices:
     /// makes its metadata playlist, or finds it; answered with
     /// `Event::Ticked`.
@@ -386,29 +373,16 @@ pub(crate) enum Event {
     SyncGone {
         list: PlaylistId,
     },
-    /// A synced playlist synced, or not.
+    /// A playlist on Spotify synced, or not.
     Synced {
         list: PlaylistId,
         result: Result<synced::Done, String>,
-    },
-    /// A playlist's Spotify playlist made, by URI, as it starts being
-    /// synced.
-    SyncCreated {
-        list: PlaylistId,
-        result: Result<String, String>,
     },
     /// Tab `list`'s Spotify playlist made, by URI, as it's put on Spotify.
     PutOnSpotify {
         list: PlaylistId,
         result: Result<String, String>,
     },
-    /// A playlist wasn't made for `list`: the Spotless folder has one by
-    /// its name already.
-    SyncNameTaken {
-        list: PlaylistId,
-    },
-    /// The Spotless folder's playlists, and the synced ones deleted.
-    SyncFolder(Result<synced::Folder, String>),
     /// Tab `list`'s playlist put on all devices: its metadata playlist's
     /// URI, or why not.
     Ticked {
