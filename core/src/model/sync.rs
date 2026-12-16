@@ -76,6 +76,10 @@ pub struct Link {
     /// takes it away.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
+    /// Someone else's playlist the account follows, opened as a tab: it
+    /// takes Spotify's changes and sends none, being read-only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub followed: bool,
 }
 
 impl Link {

@@ -223,14 +223,53 @@ pub fn sync_mark(painter: &Painter, c: egui::Pos2, color: Color32) {
 }
 
 /// A small cloud about 10 px wide, centred on `c`: a tab on Spotify, kept
-/// the same as its playlist there. Our own mark, not Spotify's logo.
-pub fn spotify_mark(painter: &Painter, c: egui::Pos2, color: Color32) {
+/// the same as its playlist there; outlined (not `filled`) for someone
+/// else's, read-only. Our own mark, not Spotify's logo.
+pub fn spotify_mark(painter: &Painter, c: egui::Pos2, color: Color32, filled: bool) {
     let c = c + egui::vec2(0.0, 0.8);
-    painter.circle_filled(pos2(c.x - 2.6, c.y + 0.6), 2.4, color);
-    painter.circle_filled(pos2(c.x + 0.4, c.y - 1.4), 3.2, color);
-    painter.circle_filled(pos2(c.x + 3.1, c.y + 0.9), 2.1, color);
-    let base = egui::Rect::from_min_max(pos2(c.x - 2.6, c.y + 0.6), pos2(c.x + 3.1, c.y + 3.0));
-    painter.rect_filled(base, 0.0, color);
+    // Its puffs, by centre and radius, on a flat base.
+    let puffs = [((-2.6, 0.6), 2.4), ((0.4, -1.4), 3.2), ((3.1, 0.9), 2.1)];
+    let (left, right, bottom) = (-2.6, 3.1, 3.0);
+    if filled {
+        for ((x, y), r) in puffs {
+            painter.circle_filled(pos2(c.x + x, c.y + y), r, color);
+        }
+        let base =
+            egui::Rect::from_min_max(pos2(c.x + left, c.y + 0.6), pos2(c.x + right, c.y + bottom));
+        painter.rect_filled(base, 0.0, color);
+        return;
+    }
+    // Its outline: each puff's edge outside the others and the base, and
+    // the base's bottom, in order round the middle.
+    let inside = |x: f32, y: f32, skip: usize| {
+        let in_base = x > left + 0.05 && x < right - 0.05 && y > 0.6;
+        in_base
+            || (puffs.iter().enumerate())
+                .any(|(n, ((px, py), r))| n != skip && (x - px).hypot(y - py) < r - 0.05)
+    };
+    let mut points: Vec<(f32, f32)> = Vec::new();
+    for (n, ((px, py), r)) in puffs.iter().enumerate() {
+        for step in 0..48 {
+            let angle = step as f32 / 48.0 * std::f32::consts::TAU;
+            let (x, y) = (px + r * angle.cos(), py + r * angle.sin());
+            if y <= bottom + 0.01 && !inside(x, y, n) {
+                points.push((x, y));
+            }
+        }
+    }
+    for step in 0..=8 {
+        points.push((left + (right - left) * step as f32 / 8.0, bottom));
+    }
+    let middle = (0.3, 1.0);
+    points.sort_by(|a, b| {
+        let angle = |(x, y): &(f32, f32)| (y - middle.1).atan2(x - middle.0);
+        angle(a).total_cmp(&angle(b))
+    });
+    let points = points
+        .into_iter()
+        .map(|(x, y)| pos2(c.x + x, c.y + y))
+        .collect();
+    painter.add(egui::Shape::closed_line(points, Stroke::new(1.1, color)));
 }
 
 #[cfg(test)]

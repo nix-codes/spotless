@@ -129,6 +129,10 @@ pub(super) fn remove(
     rows: Vec<EntryId>,
     actions: &mut Actions,
 ) {
+    // Refused, saying why: the selection stays.
+    if list.read_only() {
+        return actions.push(PlaylistsAction::Remove(list.id, rows));
+    }
     if select_after(list, selection, &rows) {
         actions.push(PlaylistsAction::Remove(list.id, rows));
     }
@@ -163,6 +167,10 @@ pub(super) fn move_by(
     let (Some(&first), Some(&last)) = (indices.first(), indices.last()) else {
         return;
     };
+    // Refused, saying why: the view stays.
+    if list.read_only() {
+        return actions.push(PlaylistsAction::Move(rows, first));
+    }
     if up && first > 0 {
         actions.push(PlaylistsAction::Move(rows, first - 1));
         selection.reveal = Some(first - 1);

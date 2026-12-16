@@ -371,7 +371,15 @@ fn screens(i: &mut InputState, view: &View, inputs: &mut Inputs, actions: &mut A
     }
     if take(i, Modifiers::NONE, Key::F2) {
         actions.push(BrowseAction::CloseBrowse);
-        inputs.renaming = Some((view.playlist.id, view.playlist.name.clone()));
+        if view.playlist.read_only() {
+            // Refused, saying to Duplicate it.
+            actions.push(PlaylistsAction::RenamePlaylist(
+                view.playlist.id,
+                String::new(),
+            ));
+        } else {
+            inputs.renaming = Some((view.playlist.id, view.playlist.name.clone()));
+        }
     }
     if !browsing && take(i, Modifiers::COMMAND, Key::W) {
         if view.playlist.is_empty() || view.playlist.synced() || current == PlaylistId::SPOTIFY {

@@ -40,17 +40,21 @@ pub(crate) struct Menu {
 }
 
 impl Menu {
-    /// For a playlist's own rows, which can always move or go.
-    pub(super) fn own(marked: bool, loved: Option<bool>, several: bool) -> Self {
+    /// For a playlist's own rows, which can move or go unless it's
+    /// `read_only`.
+    pub(super) fn own(marked: bool, loved: Option<bool>, several: bool, read_only: bool) -> Self {
         Self {
-            unmovable: None,
+            unmovable: read_only.then_some(READ_ONLY),
             marked: Some(marked),
             loved,
-            can_remove: true,
+            can_remove: !read_only,
             several,
         }
     }
 }
+
+/// Why someone else's Spotify playlist takes no edits.
+const READ_ONLY: &str = "It's someone else's playlist: Duplicate it to change it.";
 
 /// An item of a right-click menu.
 pub(super) fn item(ui: &mut Ui, name: &str, enabled: bool) -> egui::Response {
@@ -67,16 +71,18 @@ pub(crate) fn row_menu(response: &egui::Response, view: &View, menu: Menu) -> Op
                    choice: fn(Option<PlaylistId>) -> Choice| {
         let others = view.tabs.iter().filter(|&&id| id != view.playlist.id);
         for &id in others {
-            let (name, takes) = match (id, view.spotify) {
-                (PlaylistId::SPOTIFY, Some(queue)) => ("Spotify", queue.takes_songs()),
+            let (name, takes, why) = match (id, view.spotify) {
+                (PlaylistId::SPOTIFY, Some(queue)) => (
+                    "Spotify",
+                    queue.takes_songs(),
+                    "Spotify takes songs for the queue only from the device playing it. TAKE OVER the queue first.",
+                ),
                 _ => match view.library.get(id) {
-                    Some(list) => (list.name.as_str(), true),
+                    Some(list) => (list.name.as_str(), !list.read_only(), READ_ONLY),
                     None => continue,
                 },
             };
-            let response = item(ui, name, takes).on_disabled_hover_text(
-                "Spotify takes songs for the queue only from the device playing it. TAKE OVER the queue first.",
-            );
+            let response = item(ui, name, takes).on_disabled_hover_text(why);
             if response.clicked() {
                 *chosen = Some(choice(Some(id)));
             }

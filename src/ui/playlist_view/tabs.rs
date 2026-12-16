@@ -61,6 +61,7 @@ pub(super) fn tab_bar(
                 own: false,
                 sync: None,
                 on_spotify: false,
+                read_only: false,
             }),
             _ => view.library.get(id).map(|list| Tab {
                 id,
@@ -73,6 +74,7 @@ pub(super) fn tab_bar(
                     Some(SyncStatus::UpToDate) | None => Sync::UpToDate,
                 }),
                 on_spotify: list.on_spotify(),
+                read_only: list.read_only(),
             }),
         })
         .collect();
@@ -369,6 +371,9 @@ struct Tab<'a> {
     /// Opened from one of the account's Spotify playlists, rather than
     /// synced through the Spotless folder: the cloud, not ⇅.
     on_spotify: bool,
+    /// Someone else's Spotify playlist: its songs and name stay as they
+    /// are. Its cloud is outlined.
+    read_only: bool,
 }
 
 /// A synced tab's mark.
@@ -489,7 +494,7 @@ fn tab(
         };
         let at = pos2(after + SYNC_WIDTH / 2.0, rect.center().y);
         if list.on_spotify {
-            theme::spotify_mark(painter, at, color);
+            theme::spotify_mark(painter, at, color, !list.read_only);
         } else {
             theme::sync_mark(painter, at, color);
         }
@@ -517,7 +522,7 @@ fn tab(
     painter.line_segment([c.right_top(), c.left_bottom()], stroke);
 
     // Rows dragged from another tab: copied here when dropped, or moved.
-    if !shown && response.dnd_hover_payload::<RowDrag>().is_some() {
+    if !shown && !list.read_only && response.dnd_hover_payload::<RowDrag>().is_some() {
         painter.rect_stroke(
             rect.shrink(1.0),
             0.0,
@@ -533,8 +538,11 @@ fn tab(
             .map(|entry| entry.track.clone())
             .collect();
         let from = view.playlist.id;
-        let movable =
-            from != PlaylistId::SPOTIFY || view.spotify.is_some_and(|queue| queue.movable(&rows.0));
+        // Someone else's playlist's songs are copied, never moved out.
+        let movable = match from {
+            PlaylistId::SPOTIFY => view.spotify.is_some_and(|queue| queue.movable(&rows.0)),
+            _ => !view.playlist.read_only(),
+        };
         if ui.input(|i| i.modifiers.shift) && movable {
             actions.push(PlaylistsAction::MoveTo(from, list.id, rows.0.clone()));
         } else {
@@ -553,12 +561,24 @@ fn tab(
     };
     if list.own {
         response.context_menu(|ui| {
-            if item(ui, "Rename", true).clicked() {
+            if !list.read_only && item(ui, "Rename", true).clicked() {
                 inputs.renaming = Some((list.id, list.name.to_string()));
             }
             let synced = list.sync.is_some();
             let signed_in = matches!(view.session, SessionState::Ready { .. });
-            if list.on_spotify {
+            if list.read_only {
+                let hint = if signed_in {
+                    "Takes it out of your Spotify playlists: the tab stays, only here"
+                } else {
+                    "Sign in to unfollow it"
+                };
+                if item(ui, "Unfollow", signed_in)
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    actions.push(SyncAction::RemoveFromSpotify(list.id));
+                }
+            } else if list.on_spotify {
                 let hint = if signed_in {
                     "Deletes its playlist on Spotify: the tab stays, only here"
                 } else {
@@ -609,7 +629,7 @@ fn tab(
     }
     if response.clicked() && over_close {
         close(inputs, actions);
-    } else if response.double_clicked() && list.own {
+    } else if response.double_clicked() && list.own && !list.read_only {
         inputs.renaming = Some((list.id, list.name.to_string()));
     } else if response.clicked() {
         actions.push(PlaylistsAction::SelectPlaylist(list.id));
@@ -643,6 +663,12 @@ fn tab(
                 return response.on_hover_text_at_pointer(format!(
                     "{kind}, but Spotify refused a change: {why}\nDouble-click to rename, drag to move"
                 ));
+            }
+            (Some(_), _) if list.read_only => {
+                return response.on_hover_text_at_pointer(
+                    "On Spotify, someone else's: kept the same as it, read-only here. \
+                     Duplicate it to change it.\nDrag to move",
+                );
             }
             (Some(_), _) if list.on_spotify => {
                 "On Spotify: kept the same as your playlist there, both ways.\n".into()

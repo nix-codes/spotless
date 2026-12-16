@@ -296,10 +296,11 @@ fn playlist_list(
                         theme::sync_mark(painter, pos2(end - 4.0, rect.center().y), palette.dim);
                         end -= 13.0;
                     }
-                    let on_spotify =
-                        (view.library.synced(&playlist.uri)).is_some_and(|list| list.on_spotify());
-                    if on_spotify {
-                        theme::spotify_mark(painter, pos2(end - 5.0, rect.center().y), palette.dim);
+                    let opened =
+                        (view.library.synced(&playlist.uri)).filter(|list| list.on_spotify());
+                    if let Some(list) = opened {
+                        let at = pos2(end - 5.0, rect.center().y);
+                        theme::spotify_mark(painter, at, palette.dim, !list.read_only());
                         end -= 14.0;
                     }
                     if tab.is_some() {
@@ -432,13 +433,13 @@ fn lock(painter: &egui::Painter, c: Pos2, color: Color32) {
 }
 
 /// What opens `playlist` as a tab, or shows its tab: one of the Spotless
-/// folder's opens synced, one of the account's own on Spotify. Liked Songs
-/// and followed playlists don't open (yet).
+/// folder's opens synced, any other on Spotify (someone else's
+/// read-only). Liked Songs doesn't open (yet).
 fn open_tab(view: &View, playlist: &SpotifyPlaylist) -> Option<Action> {
     let (uri, name) = (playlist.uri.clone(), playlist.name.clone());
     if view.library.synced_seen.contains(&playlist.uri) {
         Some(Action::Sync(SyncAction::OpenSynced(uri, name)))
-    } else if playlist.uri != LIKED_SONGS && playlist.owner.is_none() {
+    } else if playlist.uri != LIKED_SONGS {
         Some(Action::Sync(SyncAction::OpenAsTab(uri, name)))
     } else {
         None
@@ -475,6 +476,10 @@ fn songs_pane(ui: &mut Ui, view: &View, nav: &mut Nav, uri: &str, actions: &mut 
             let (label, hint) = match (tab, synced) {
                 (Some(_), _) => ("SHOW TAB", "Shows its tab (Ctrl+Enter)"),
                 (None, true) => ("OPEN AS TAB", "Opens it as a synced tab again (Ctrl+Enter)"),
+                (None, false) if playlist.is_some_and(|p| p.owner.is_some()) => (
+                    "OPEN AS TAB",
+                    "Opens it as a read-only tab, kept the same as it (Ctrl+Enter)",
+                ),
                 (None, false) => (
                     "OPEN AS TAB",
                     "Opens it as a tab, kept the same as it both ways (Ctrl+Enter)",

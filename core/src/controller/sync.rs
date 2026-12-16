@@ -123,15 +123,16 @@ impl Controller {
             return;
         }
         syncing.in_flight = true;
+        // Someone else's sends nothing: none of its songs is new here.
+        let followed = link.followed;
         let job = Job {
             uri: link.uri.clone(),
             base: link.base.clone(),
-            local: list
-                .entries()
-                .iter()
+            local: (list.entries().iter())
+                .filter(|entry| !followed || entry.item.is_some())
                 .map(|entry| (entry.id, entry.item.clone(), entry.track.uri.to_string()))
                 .collect(),
-            rename: renamed.then(|| list.name.clone()),
+            rename: (renamed && !followed).then(|| list.name.clone()),
             position,
         };
         self.send(Command::Sync { list: id, job });
@@ -467,8 +468,8 @@ impl Controller {
 
     /// Opens one of the account's Spotify playlists as a tab, last, kept
     /// the same as it both ways; or shows it if it's open. One of the
-    /// Spotless folder's opens synced, as it always did. Followed ones
-    /// aren't opened: they can't be changed.
+    /// Spotless folder's opens synced, as it always did. One it follows
+    /// opens read-only: it takes Spotify's changes, and makes none.
     pub(super) fn open_as_tab(&mut self, uri: String, name: String) {
         if let Some(list) = self.state.library.synced(&uri) {
             self.state.viewed = list.id;
@@ -484,14 +485,12 @@ impl Controller {
             self.state.error = Some("Sign in to open a Spotify playlist as a tab.".into());
             return;
         };
-        let followed = self.state.browse.spotify_playlist(&uri);
-        if followed.is_some_and(|playlist| playlist.owner.is_some()) {
-            self.state.error = Some(format!(
-                "“{name}” is someone else's playlist, so it can't be opened as a tab."
-            ));
-            return;
-        }
-        let link = Link::opened(uri, name.clone(), user.clone());
+        let followed = (self.state.browse.spotify_playlist(&uri))
+            .is_some_and(|playlist| playlist.owner.is_some());
+        let link = Link {
+            followed,
+            ..Link::opened(uri, name.clone(), user.clone())
+        };
         let library = &mut self.state.library;
         let id = library.create(name);
         if let Some(list) = library.get_mut(id) {
@@ -504,9 +503,9 @@ impl Controller {
     }
 
     /// Deletes the Spotify playlist of tab `id`, opened from the account's
-    /// playlists, as YOUR SPOTIFY does: the tab stays, as a local one, and
-    /// UNDO puts the playlist back and ties it again. Only the account
-    /// that opened it deletes it.
+    /// playlists, as YOUR SPOTIFY does, or unfollows it if it's someone
+    /// else's: the tab stays, as a local one, and UNDO puts the playlist
+    /// back and ties it again. Only the account that opened it does.
     fn remove_tab_from_spotify(&mut self, id: PlaylistId) {
         let Some(list) = self.state.library.get(id) else {
             return;
@@ -516,13 +515,18 @@ impl Controller {
         };
         let name = list.name.clone();
         let uri = link.uri.clone();
+        let followed = link.followed;
         let SessionState::Ready { user } = &self.state.session else {
-            self.state.error = Some("Sign in to remove a playlist from Spotify.".into());
+            self.state.error = Some(match followed {
+                true => "Sign in to unfollow a playlist.".into(),
+                false => "Sign in to remove a playlist from Spotify.".into(),
+            });
             return;
         };
         if *user != link.account {
+            let what = if followed { "unfollow" } else { "remove" };
             self.state.error = Some(format!(
-                "“{name}” is on another account's Spotify: sign in to it to remove it."
+                "“{name}” is on another account's Spotify: sign in to it to {what} it."
             ));
             return;
         }
@@ -531,7 +535,10 @@ impl Controller {
         }
         self.send(Command::UnlistSpotifyPlaylist {
             playlist: uri,
-            notice: opened_deleted(&name),
+            notice: match followed {
+                true => opened_unfollowed(&name),
+                false => opened_deleted(&name),
+            },
             name,
         });
     }
@@ -618,6 +625,11 @@ impl Controller {
         let Some(list) = self.state.library.get(id) else {
             return (tracks, 0);
         };
+        if list.read_only() {
+            let count = tracks.len();
+            self.refuse_read_only(id);
+            return (Vec::new(), count);
+        }
         if list.sync.is_none() {
             return (tracks, 0);
         }
@@ -645,7 +657,20 @@ impl Controller {
         self.state
             .library
             .get(id)
-            .is_none_or(|list| list.sync.is_none() || track.uri.is_spotify())
+            .is_none_or(|list| list.sync.is_none() || track.uri.is_spotify() && !list.read_only())
+    }
+
+    /// Whether playlist `id` is someone else's, its songs and name not to
+    /// be changed: if so, says to Duplicate it to change it.
+    pub(super) fn refuse_read_only(&mut self, id: PlaylistId) -> bool {
+        let Some(list) = self.state.library.get(id).filter(|list| list.read_only()) else {
+            return false;
+        };
+        self.state.error = Some(format!(
+            "“{}” is someone else's playlist: Duplicate it to change it.",
+            list.name
+        ));
+        true
     }
 
     /// Starts syncing playlist `id`, or stops. Started, it makes no
@@ -826,4 +851,9 @@ fn unavailable(uri: &str) -> TrackRef {
 /// What deleting the playlist of a tab opened from it says.
 pub(super) fn opened_deleted(name: &str) -> String {
     format!("Deleted “{name}” on Spotify: its tab stays, only here.")
+}
+
+/// What unfollowing the playlist of a tab opened from it says.
+pub(super) fn opened_unfollowed(name: &str) -> String {
+    format!("Unfollowed “{name}”: its tab stays, only here.")
 }

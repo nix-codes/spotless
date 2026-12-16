@@ -262,7 +262,7 @@ pub(super) fn draw_rows(
             chosen = chosen.or(row_menu(
                 &response,
                 view,
-                Menu::own(marked, loved, selection.rows.len() > 1),
+                Menu::own(marked, loved, selection.rows.len() > 1, list.read_only()),
             ));
             if response.drag_started() {
                 if !selected {
@@ -312,11 +312,12 @@ pub(super) fn draw_rows(
     }
 
     let Some(dragging) = dragging else { return };
-    let label = drag_label(ui, dragging.0.len(), onto_tab, true);
+    let label = drag_label(ui, dragging.0.len(), onto_tab, !list.read_only());
     drag_ghost(ui, &palette, &label);
     // Narrowed, where a song would land among those hidden is anyone's
-    // guess: dragged rows go only onto another tab.
-    if selection.narrowed() {
+    // guess: dragged rows go only onto another tab. Someone else's
+    // playlist keeps its order.
+    if selection.narrowed() || list.read_only() {
         return;
     }
     // Below the last row: the end of the list.
@@ -429,7 +430,7 @@ fn header(
     let choice = row_menu(
         &response,
         view,
-        Menu::own(marked, loved, selection.rows.len() > 1),
+        Menu::own(marked, loved, selection.rows.len() > 1, list.read_only()),
     );
     if response.clicked() {
         let ids = songs.iter().map(|entry| entry.id);

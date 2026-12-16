@@ -326,6 +326,12 @@ impl Playlist {
             .is_some_and(|link| link.kind == super::sync::LinkKind::Opened)
     }
 
+    /// It's someone else's Spotify playlist, opened as a tab: its songs
+    /// and name can't be changed here (its Q marks and headers can).
+    pub fn read_only(&self) -> bool {
+        self.sync.as_ref().is_some_and(|link| link.followed)
+    }
+
     /// The Spotify playlist it's synced with, by URI, once made.
     #[cfg(feature = "probes")]
     pub fn synced_uri(&self) -> Option<&str> {
@@ -629,6 +635,17 @@ pub(crate) mod tests {
         let read: Playlist = serde_json::from_value(saved).unwrap();
         assert_eq!(read.sync, list.sync);
         assert_eq!(read.sync.unwrap().kind, LinkKind::Opened);
+        assert!(saved_read_only(&list).is_none());
+
+        // Someone else's: read-only once read again.
+        list.sync.as_mut().unwrap().followed = true;
+        assert_eq!(saved_read_only(&list), Some(true));
+        let read: Playlist = serde_json::from_value(serde_json::to_value(&list).unwrap()).unwrap();
+        assert!(read.read_only());
+    }
+
+    fn saved_read_only(list: &Playlist) -> Option<bool> {
+        serde_json::to_value(list).unwrap()["spotify"]["followed"].as_bool()
     }
 
     #[test]

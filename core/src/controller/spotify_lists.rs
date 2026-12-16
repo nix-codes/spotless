@@ -153,6 +153,7 @@ impl Controller {
             None if opened => super::sync::opened_deleted(&name),
             None if synced => format!("Deleted “{name}” on Spotify and every device."),
             None => format!("Deleted “{name}” on Spotify."),
+            Some(_) if opened => super::sync::opened_unfollowed(&name),
             Some(_) => format!("Unfollowed “{name}”."),
         };
         self.send(Command::UnlistSpotifyPlaylist {

@@ -8,12 +8,26 @@ use crate::model::{EntryId, PlaylistId, TrackRef};
 
 impl Controller {
     /// Makes, closes, renames or moves a playlist, or edits its songs:
-    /// the Spotify tab's first (`spotify_tab.rs`).
+    /// the Spotify tab's first (`spotify_tab.rs`), and never those of
+    /// someone else's Spotify playlist (`sync.rs`).
     pub(super) fn apply_playlists(&mut self, action: PlaylistsAction) {
         let Some(action) = self.queue_playlists(action) else {
             return;
         };
         let viewed = self.state.local_viewed();
+        // Someone else's Spotify playlist: its songs and name stay as they
+        // are (songs added to it are refused as they're taken).
+        let edited = match action {
+            PlaylistsAction::RenamePlaylist(list, _)
+            | PlaylistsAction::Remove(list, _)
+            | PlaylistsAction::Reorder(list, _)
+            | PlaylistsAction::MoveTo(list, _, _) => Some(list),
+            PlaylistsAction::Move(..) => Some(viewed),
+            _ => None,
+        };
+        if edited.is_some_and(|list| self.refuse_read_only(list)) {
+            return;
+        }
         let state = &mut self.state;
         let library = &mut state.library;
         let requests = match action {

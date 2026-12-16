@@ -839,7 +839,7 @@ fn opening_a_playlist_open_already_shows_its_tab() {
 }
 
 #[test]
-fn only_the_accounts_own_playlists_open_as_tabs_signed_in() {
+fn only_spotify_playlists_open_as_tabs_signed_in() {
     let mut rig = Rig::new("opened-refused");
     let count = rig.controller.state().library.playlists().len();
     rig.controller
@@ -847,12 +847,6 @@ fn only_the_accounts_own_playlists_open_as_tabs_signed_in() {
     assert!(rig.controller.state().error.is_some());
     ready(&mut rig);
     listed(&mut rig);
-    rig.controller.apply(SyncAction::OpenAsTab(
-        "spotify:playlist:theirs".into(),
-        "Theirs".into(),
-    ));
-    let error = rig.controller.state().error.clone().unwrap();
-    assert!(error.contains("someone else's"), "{error}");
     // Nor Liked Songs.
     rig.controller.apply(SyncAction::OpenAsTab(
         crate::spotify::catalog::LIKED_SONGS.into(),
@@ -860,6 +854,140 @@ fn only_the_accounts_own_playlists_open_as_tabs_signed_in() {
     ));
     assert_eq!(rig.controller.state().library.playlists().len(), count);
     assert!(jobs(&mut rig).is_empty());
+}
+
+const THEIRS: &str = "spotify:playlist:theirs";
+
+/// Someone else's playlist "Theirs", of songs 1 and 2, opened as a tab.
+fn opened_theirs(rig: &mut Rig) -> PlaylistId {
+    ready(rig);
+    listed(rig);
+    rig.sent();
+    rig.controller
+        .apply(SyncAction::OpenAsTab(THEIRS.into(), "Theirs".into()));
+    let list = rig.controller.state().viewed;
+    let job = jobs(rig).pop().expect("read at once");
+    assert_eq!(job.uri, THEIRS);
+    let mut answer = done(&job, &[1, 2], None);
+    answer.remote.name = "Theirs".into();
+    answer.tracks = vec![
+        (item(1), Some(entry(1).track)),
+        (item(2), Some(entry(2).track)),
+    ];
+    rig.tell(Event::Synced {
+        list,
+        result: Ok(answer),
+    });
+    list
+}
+
+#[test]
+fn a_followed_playlist_opens_read_only_and_takes_spotifys_changes() {
+    let mut rig = Rig::new("followed-read-only");
+    let list = opened_theirs(&mut rig);
+    assert_eq!(titles(&rig, list), ["Song 1", "Song 2"]);
+    let tab = rig.controller.state().library.get(list).unwrap();
+    assert!(tab.read_only());
+    let (first, second) = (tab.entries()[0].id, tab.entries()[1].id);
+    rig.controller
+        .apply(PlaylistsAction::NewPlaylistWith(tracks([5])));
+    let other = rig.controller.state().viewed;
+    let fifth = rig.controller.state().library.get(other).unwrap().entries()[0].id;
+
+    let refused = |rig: &mut Rig, action: Action| {
+        rig.controller.apply(PlaylistsAction::SelectPlaylist(list));
+        rig.controller.state.error = None;
+        rig.controller.apply(action);
+        let error = rig.controller.state().error.clone().expect("refused");
+        assert_eq!(
+            error,
+            "“Theirs” is someone else's playlist: Duplicate it to change it."
+        );
+        assert_eq!(titles(rig, list), ["Song 1", "Song 2"]);
+        assert_eq!(rig.controller.state().library.get(list).unwrap().name, "Theirs");
+    };
+    refused(&mut rig, PlaylistsAction::Remove(list, vec![first]).into());
+    refused(&mut rig, PlaylistsAction::Move(vec![second], 0).into());
+    refused(&mut rig, PlaylistsAction::RenamePlaylist(list, "Mine".into()).into());
+    refused(&mut rig, PlaylistsAction::Reorder(list, Order::Shuffled).into());
+    refused(&mut rig, PlaylistsAction::CopyTo(list, tracks([3])).into());
+    refused(&mut rig, PlaylistsAction::MoveTo(list, other, vec![first]).into());
+    let before = rig.controller.state().library.get(other).unwrap().len();
+    refused(&mut rig, PlaylistsAction::MoveTo(other, list, vec![fifth]).into());
+    assert_eq!(rig.controller.state().library.get(other).unwrap().len(), before);
+
+    // Q marks are this device's.
+    rig.controller.apply(PlaylistsAction::ToggleMarks(vec![second]));
+    assert_eq!(rig.controller.state().library.get(list).unwrap().mark_number(second), Some(1));
+
+    // Nothing is sent but a read; Spotify's changes come in.
+    rig.controller.save();
+    assert!(jobs(&mut rig).is_empty());
+    rig.tell(Event::PlaylistChanged(Changed {
+        uri: THEIRS.into(),
+        revision: vec![9],
+    }));
+    let job = jobs(&mut rig).pop().expect("read again");
+    assert_eq!(job.rename, None);
+    let mut answer = done(&job, &[2, 3], None);
+    answer.remote.name = "Theirs now".into();
+    answer.tracks = vec![(item(3), Some(entry(3).track))];
+    rig.tell(Event::Synced {
+        list,
+        result: Ok(answer),
+    });
+    assert_eq!(titles(&rig, list), ["Song 2", "Song 3"]);
+    assert_eq!(rig.controller.state().library.get(list).unwrap().name, "Theirs now");
+
+    // Its copy is a plain one, to change at will.
+    rig.controller.apply(PlaylistsAction::DuplicatePlaylist(list));
+    let copy = rig.controller.state().viewed;
+    assert!(!rig.controller.state().library.get(copy).unwrap().read_only());
+}
+
+#[test]
+fn unfollowing_a_tab_keeps_it_here_and_undo_ties_it_again() {
+    let mut rig = Rig::new("followed-unfollow");
+    let list = opened_theirs(&mut rig);
+    rig.sent();
+    rig.controller.apply(SyncAction::RemoveFromSpotify(list));
+    let notice = rig
+        .sent()
+        .into_iter()
+        .find_map(|c| match c {
+            Command::UnlistSpotifyPlaylist {
+                playlist, notice, ..
+            } if playlist == THEIRS => Some(notice),
+            _ => None,
+        })
+        .expect("unfollowed on Spotify");
+    assert_eq!(notice, "Unfollowed “Theirs”: its tab stays, only here.");
+    let unlisted = Unlisted {
+        playlist: THEIRS.into(),
+        name: "Theirs".into(),
+        at: 1,
+        item: vec![1],
+        notice,
+    };
+    rig.tell(Event::SpotifyUnlisted {
+        result: Ok(unlisted.clone()),
+        undo: false,
+    });
+    assert_eq!(link(&rig, list), None);
+    assert_eq!(titles(&rig, list), ["Song 1", "Song 2"]);
+    // Local now: changed at will.
+    rig.controller
+        .apply(PlaylistsAction::RenamePlaylist(list, "Mine".into()));
+    rig.controller
+        .apply(PlaylistsAction::RenamePlaylist(list, "Theirs".into()));
+    assert_eq!(rig.controller.state().error, None);
+    rig.controller.apply(SpotifyListsAction::UndoSpotifyRemoval);
+    rig.tell(Event::SpotifyUnlisted {
+        result: Ok(unlisted),
+        undo: true,
+    });
+    let link = link(&rig, list).expect("tied again");
+    assert!(link.followed);
 }
 
 #[test]
