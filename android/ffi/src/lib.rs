@@ -902,7 +902,8 @@ mod tests {
                 // Not in the app yet.
                 SyncAction::OpenAsTab(..)
                 | SyncAction::RemoveFromSpotify(..)
-                | SyncAction::SetEverywhere(..) => false,
+                | SyncAction::SetEverywhere(..)
+                | SyncAction::PutOnSpotify(..) => false,
             },
             Core::View(action) => match action {
                 ViewAction::ToggleEqualiser

@@ -177,6 +177,10 @@ pub enum SyncAction {
     /// song), or takes it off them (it closes there, if it opened by
     /// itself).
     SetEverywhere(PlaylistId, bool),
+    /// Makes a new private Spotify playlist, first in the account's list,
+    /// with a local tab's songs, and keeps the tab the same as it both
+    /// ways, as if opened from it. Only a tab of Spotify songs.
+    PutOnSpotify(PlaylistId),
 }
 
 /// What shows below the player (PL, EQ, VIS) and how: the equaliser, the deck, the time.

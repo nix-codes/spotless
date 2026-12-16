@@ -32,6 +32,8 @@ const COUNT_FONT: FontId = FontId::monospace(9.0);
 const PLAY_WIDTH: f32 = 12.0;
 /// A synced tab's mark, and the gaps either side.
 const SYNC_WIDTH: f32 = 14.0;
+/// The ⇅ after the cloud of a tab on all devices.
+const EVERYWHERE_WIDTH: f32 = 10.0;
 const CLOSE_WIDTH: f32 = 14.0;
 /// The tab being renamed.
 const RENAME_WIDTH: f32 = 152.0;
@@ -61,7 +63,9 @@ pub(super) fn tab_bar(
                 own: false,
                 sync: None,
                 on_spotify: false,
+                made: false,
                 read_only: false,
+                everywhere: None,
             }),
             _ => view.library.get(id).map(|list| Tab {
                 id,
@@ -74,7 +78,9 @@ pub(super) fn tab_bar(
                     Some(SyncStatus::UpToDate) | None => Sync::UpToDate,
                 }),
                 on_spotify: list.on_spotify(),
+                made: list.on_spotify_made(),
                 read_only: list.read_only(),
+                everywhere: list.everywhere(),
             }),
         })
         .collect();
@@ -371,9 +377,14 @@ struct Tab<'a> {
     /// Opened from one of the account's Spotify playlists, rather than
     /// synced through the Spotless folder: the cloud, not ⇅.
     on_spotify: bool,
+    /// On Spotify, its playlist made there: not still being put there.
+    made: bool,
     /// Someone else's Spotify playlist: its songs and name stay as they
     /// are. Its cloud is outlined.
     read_only: bool,
+    /// On all the account's devices (⇅): whether its metadata playlist is
+    /// made yet.
+    everywhere: Option<bool>,
 }
 
 /// A synced tab's mark.
@@ -398,7 +409,11 @@ fn tab_width(ui: &Ui, view: &View, list: &Tab) -> f32 {
     } else {
         0.0
     };
-    let sync_width = if list.sync.is_some() { SYNC_WIDTH } else { 0.0 };
+    let sync_width = match (list.sync, list.everywhere) {
+        (None, _) => 0.0,
+        (Some(_), None) => SYNC_WIDTH,
+        (Some(_), Some(_)) => SYNC_WIDTH + EVERYWHERE_WIDTH,
+    };
     10.0 + play_width
         + width(list.name, NAME_FONT)
         + sync_width
@@ -499,6 +514,12 @@ fn tab(
             theme::sync_mark(painter, at, color);
         }
         after += SYNC_WIDTH;
+        if let Some(made) = list.everywhere {
+            let color = if made { color } else { palette.dim };
+            let at = pos2(after + EVERYWHERE_WIDTH / 2.0 - 0.5, rect.center().y);
+            theme::sync_mark(painter, at, color);
+            after += EVERYWHERE_WIDTH;
+        }
     }
     painter.text(
         pos2(after + 6.0, rect.center().y),
@@ -566,13 +587,36 @@ fn tab(
             }
             let synced = list.sync.is_some();
             let signed_in = matches!(view.session, SessionState::Ready { .. });
+            if list.on_spotify {
+                let on = list.everywhere.is_some();
+                // What a click does; ⇅ on the tab says how it stands.
+                let label = if on {
+                    "Take off my other devices"
+                } else {
+                    "Put on all my devices"
+                };
+                let hint = match (signed_in, on) {
+                    (false, _) => "Sign in to change which devices it's on",
+                    (true, false) => "It opens by itself on your other devices, at the same song",
+                    (true, true) => {
+                        "It closes on your other devices, where it opened by itself; it stays on Spotify"
+                    }
+                };
+                if item(ui, label, signed_in && list.made)
+                    .on_hover_text(hint)
+                    .on_disabled_hover_text(hint)
+                    .clicked()
+                {
+                    actions.push(SyncAction::SetEverywhere(list.id, !on));
+                }
+            }
             if list.read_only {
                 let hint = if signed_in {
                     "Takes it out of your Spotify playlists: the tab stays, only here"
                 } else {
                     "Sign in to unfollow it"
                 };
-                if item(ui, "Unfollow", signed_in)
+                if item(ui, "Unfollow", signed_in && list.made)
                     .on_hover_text(hint)
                     .clicked()
                 {
@@ -584,25 +628,51 @@ fn tab(
                 } else {
                     "Sign in to remove its playlist from Spotify"
                 };
-                if item(ui, "Remove from Spotify…", signed_in)
+                if item(ui, "Remove from Spotify…", signed_in && list.made)
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    inputs.untying = Some(list.id);
+                }
+            } else if synced {
+                // Synced through the Spotless folder: until they're moved
+                // to [spotless-sync].
+                let hint = if signed_in {
+                    "Keeps it only here: it's taken off your other devices"
+                } else {
+                    "Sign in to stop syncing it"
+                };
+                if item(ui, "Stop syncing", signed_in)
                     .on_hover_text(hint)
                     .clicked()
                 {
                     inputs.untying = Some(list.id);
                 }
             } else {
-                let label = if synced { "Stop syncing" } else { "Sync" };
-                let hint = match (synced, signed_in) {
-                    (_, false) => "Sign in to sync it with your other devices",
-                    (false, true) => "Keeps it the same on your other devices",
-                    (true, true) => "Keeps it only here: it's taken off your other devices",
-                };
-                if item(ui, label, signed_in).on_hover_text(hint).clicked() {
-                    if synced {
-                        inputs.untying = Some(list.id);
-                    } else {
-                        actions.push(SyncAction::SetSync(list.id, true));
+                let others = view.library.get(list.id).map_or(0, |songs| {
+                    (songs.entries().iter())
+                        .filter(|entry| !entry.track.uri.is_spotify())
+                        .count()
+                });
+                let hint = match (signed_in, others) {
+                    (false, _) => "Sign in to put it on Spotify".to_string(),
+                    (true, 0) => {
+                        "Makes it a playlist of yours on Spotify, kept the same as this tab both ways"
+                            .to_string()
                     }
+                    (true, 1) => {
+                        "It has a song not from Spotify: Spotify takes only its own".to_string()
+                    }
+                    (true, n) => {
+                        format!("It has {n} songs not from Spotify: Spotify takes only its own")
+                    }
+                };
+                if item(ui, "Put on Spotify", signed_in && others == 0)
+                    .on_hover_text(hint.as_str())
+                    .on_disabled_hover_text(hint.as_str())
+                    .clicked()
+                {
+                    actions.push(SyncAction::PutOnSpotify(list.id));
                 }
             }
             if item(ui, "Export to Spotify…", list.count > 0)
@@ -669,6 +739,11 @@ fn tab(
                     "On Spotify, someone else's: kept the same as it, read-only here. \
                      Duplicate it to change it.\nDrag to move",
                 );
+            }
+            (Some(_), _) if list.on_spotify && list.everywhere.is_some() => {
+                "On Spotify, on all your devices: kept the same as your playlist there, \
+                 both ways, and open at the same song.\n"
+                    .into()
             }
             (Some(_), _) if list.on_spotify => {
                 "On Spotify: kept the same as your playlist there, both ways.\n".into()

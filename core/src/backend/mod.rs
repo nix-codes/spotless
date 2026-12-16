@@ -174,6 +174,10 @@ pub(crate) enum Command {
         /// making none (`Event::SyncNameTaken`).
         replace: bool,
     },
+    /// Makes an empty private playlist by this name, first in the
+    /// account's list, for tab `list` to be put on Spotify; answered with
+    /// `Event::PutOnSpotify`.
+    PutOnSpotify { list: PlaylistId, name: String },
     /// The Spotless folder's playlists, and which of `linked` (the
     /// playlists synced here) Spotify says were deleted; answered with
     /// `Event::SyncFolder`.
@@ -189,7 +193,7 @@ pub(crate) enum Command {
     /// The [spotless-sync] folder's metadata playlists, and which of
     /// `ticked` (those here) Spotify says were deleted; answered with
     /// `Event::MetaFolder`.
-    MetaFolder { ticked: Vec<String> },
+    MetaFolder { ticked: Vec<(String, String)> },
 }
 
 /// What the Spotify tab asks of the account's queue.
@@ -390,6 +394,11 @@ pub(crate) enum Event {
     /// A playlist's Spotify playlist made, by URI, as it starts being
     /// synced.
     SyncCreated {
+        list: PlaylistId,
+        result: Result<String, String>,
+    },
+    /// Tab `list`'s Spotify playlist made, by URI, as it's put on Spotify.
+    PutOnSpotify {
         list: PlaylistId,
         result: Result<String, String>,
     },

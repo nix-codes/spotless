@@ -1,12 +1,14 @@
 //! Do playlists put on all devices open on the others, at the same song?
 //! Two Spotless controllers on one account, each on a folder of its own,
-//! in this process: device A makes a new "spotless-probe" playlist on
-//! Spotify, opens it as a tab and puts it on all devices; its metadata
+//! in this process: device A puts a new local tab "spotless-probe" on
+//! Spotify (it must show in YOUR SPOTIFY, with the tab's songs) and puts
+//! it on all devices; its metadata
 //! playlist must be in [spotless-sync], named by the playlist's ID, not in
 //! YOUR SPOTIFY. A goes to the second song; device B, started then, must
 //! open the tab by itself at that song. A takes it off all devices: the
 //! metadata goes, and B's tab closes. A puts it on again (B opens it
-//! again), then removes the playlist from Spotify: the metadata goes too.
+//! again), then removes the playlist from Spotify: the metadata goes too,
+//! and B's tab stays, local.
 //! Each step's time is printed. Nothing plays. `clean` takes any
 //! "spotless-probe" playlist a run cut short left off all devices and
 //! deletes it.
@@ -22,9 +24,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use librespot_core::cache::Cache;
 use librespot_core::{Session, SessionConfig};
-use spotless_core::action::{PlaybackAction, SpotifyListsAction, SyncAction};
+use spotless_core::action::{PlaybackAction, PlaylistsAction, SpotifyListsAction, SyncAction};
 use spotless_core::browse::Loadable;
-use spotless_core::model::catalog::SpotifyTarget;
 use spotless_core::model::{AlbumRef, PlaylistId, TrackRef};
 use spotless_core::session::SessionState;
 use spotless_core::spotify::{everywhere, synced};
@@ -110,6 +111,13 @@ impl Look {
         let songs = self.runtime.block_on(read)?.songs;
         let found = songs.into_iter().find(|(_, song)| song == uri);
         Ok(found.context("not in the playlist")?.0.0)
+    }
+
+    /// Playlist `real`'s songs, by URI.
+    fn songs(&self, real: &str) -> Result<Vec<String>> {
+        let read = synced::read(&self.session, real);
+        let songs = self.runtime.block_on(read)?.songs;
+        Ok(songs.into_iter().map(|(_, uri)| uri).collect())
     }
 
     fn untick(&self, real: &str) -> Result<()> {
@@ -249,7 +257,9 @@ fn main() -> Result<()> {
             look.untick(&uri)?;
             a.apply(SpotifyListsAction::UnlistSpotifyPlaylist(uri.clone()));
             until(&mut [&mut a], &format!("deleted {uri}"), 30, |d| {
-                d[0].state().notice.as_deref() == Some(&format!("Deleted “{NAME}” on Spotify."))
+                (d[0].state().notice.as_deref()).is_some_and(|notice| {
+                    notice.starts_with(&format!("Deleted “{NAME}” on Spotify"))
+                })
             })?;
         }
         std::fs::remove_dir_all(&root).ok();
@@ -259,14 +269,25 @@ fn main() -> Result<()> {
         bail!("a “{NAME}” playlist is there already: run with `clean` first");
     }
 
-    // A: made, opened, put on all devices.
-    a.apply(SpotifyListsAction::CopyToSpotify(
-        SpotifyTarget::New {
-            name: NAME.into(),
-            private: true,
+    // A: a local tab put on Spotify, then on all devices.
+    a.apply(PlaylistsAction::NewPlaylistWith(vec![track(0), track(1)]));
+    let id_a = a.state().viewed;
+    a.apply(PlaylistsAction::RenamePlaylist(id_a, NAME.into()));
+    a.apply(SyncAction::PutOnSpotify(id_a));
+    until(
+        &mut [&mut a],
+        "A: put on Spotify, its songs sent",
+        30,
+        |d| {
+            let made = d[0]
+                .state()
+                .library
+                .get(id_a)
+                .is_some_and(|l| l.on_spotify_made());
+            made && up_to_date(d[0], id_a)
         },
-        vec![track(0), track(1)],
-    ));
+    )?;
+    println!("        A: {:?}", a.state().notice);
     // Spotify's list may lag a change just made: read until it doesn't.
     let began = Instant::now();
     while listed(&a, NAME).is_empty() {
@@ -280,19 +301,23 @@ fn main() -> Result<()> {
         read_list(&mut a)?;
     }
     let real = listed(&a, NAME).pop().context("listed")?;
-    a.apply(SyncAction::OpenAsTab(real.clone(), NAME.into()));
-    let id_a = a.state().viewed;
-    until(&mut [&mut a], "A: opened as a tab", 30, |d| {
-        up_to_date(d[0], id_a) && uris(d[0], id_a) == URIS
-    })?;
+    if tab(&a, &real) != Some(id_a) {
+        bail!("the tab isn't tied to {real}");
+    }
+    let songs = look.songs(&real)?;
+    if songs != URIS {
+        bail!("its songs on Spotify are {songs:?}");
+    }
+    println!("        on Spotify with its 2 songs: {real}");
     a.apply(SyncAction::SetEverywhere(id_a, true));
     until(&mut [&mut a], "A: put on all devices", 30, |d| {
         meta_here(d[0], id_a).is_some()
     })?;
     let meta = meta_here(&a, id_a).context("its metadata playlist")?;
-    if look.meta_of(&real)?.as_ref() != Some(&meta) {
-        bail!("{meta} isn't in [spotless-sync] as {real}'s");
-    }
+    // Spotify's list may lag a change just made.
+    until_spotify("A: its metadata in [spotless-sync]", 30, || {
+        Ok(look.meta_of(&real)?.as_ref() == Some(&meta))
+    })?;
     let description = look.description(&meta)?;
     println!("        description: {description:?}");
     if !description.starts_with("Kept by Spotless") {
@@ -352,6 +377,7 @@ fn main() -> Result<()> {
         90,
         |d| meta_here(d[0], id_a).is_some() && tab(d[1], &real).is_some(),
     )?;
+    let id_b = tab(&b, &real).context("B's tab again")?;
     a.apply(SyncAction::RemoveFromSpotify(id_a));
     until(
         &mut [&mut a, &mut b],
@@ -364,10 +390,13 @@ fn main() -> Result<()> {
     })?;
     until(
         &mut [&mut a, &mut b],
-        "B: its tab closed or local",
+        "B: its tab local, not closed",
         90,
         |d| tab(d[1], &real).is_none(),
     )?;
+    if b.state().library.get(id_b).is_none() {
+        bail!("B's tab closed rather than staying local");
+    }
     println!("        B: {:?}", b.state().notice);
     std::fs::remove_dir_all(&root).ok();
     println!("all good");

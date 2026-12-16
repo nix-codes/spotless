@@ -13,6 +13,17 @@ fn metas(lists: &[(&str, &str)], deleted: &[&str]) -> Event {
             .map(|(meta, real)| (meta.to_string(), real.to_string()))
             .collect(),
         deleted: deleted.iter().map(|uri| uri.to_string()).collect(),
+        gone: Vec::new(),
+    }))
+}
+
+/// Metadata playlists deleted along with their real playlists.
+fn gone(deleted: &[&str]) -> Event {
+    let deleted: Vec<String> = deleted.iter().map(|uri| uri.to_string()).collect();
+    Event::MetaFolder(Ok(Metas {
+        lists: Vec::new(),
+        gone: deleted.clone(),
+        deleted,
     }))
 }
 
@@ -206,7 +217,7 @@ fn signing_in_reads_the_folder() {
         Command::MetaFolder { ticked } => Some(ticked),
         _ => None,
     });
-    assert_eq!(ticked, Some(vec![META.to_string()]));
+    assert_eq!(ticked, Some(vec![(META.to_string(), MINE.to_string())]));
 }
 
 #[test]
@@ -293,6 +304,31 @@ fn taken_off_elsewhere_one_opened_here_stays_unticked() {
     rig.tell(metas(&[], &[META]));
     let link = link(&rig, list).expect("still open, on Spotify");
     assert_eq!(link.meta, None);
+}
+
+#[test]
+fn removed_from_spotify_elsewhere_a_tab_opened_by_itself_stays_local() {
+    let mut rig = Rig::new("everywhere-removed-elsewhere");
+    ready(&mut rig);
+    rig.tell(metas(&[(META, MINE)], &[]));
+    let list = rig.controller.state().library.synced(MINE).unwrap().id;
+    rig.sent();
+    rig.tell(gone(&[META]));
+    let state = rig.controller.state();
+    assert!(state.library.get(list).is_some(), "not closed");
+    assert_eq!(link(&rig, list), None);
+    assert!(state.notice.as_deref().unwrap().contains("removed from Spotify"));
+    // Nothing more to delete: it's gone already.
+    assert_eq!(deletions(&rig.sent()), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn removed_from_spotify_elsewhere_a_tab_opened_here_stays_local() {
+    let mut rig = Rig::new("everywhere-removed-elsewhere-mine");
+    let list = gym_everywhere(&mut rig);
+    rig.tell(gone(&[META]));
+    assert!(rig.controller.state().library.get(list).is_some());
+    assert_eq!(link(&rig, list), None);
 }
 
 #[test]

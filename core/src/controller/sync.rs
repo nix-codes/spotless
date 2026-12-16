@@ -66,6 +66,7 @@ impl Controller {
             SyncAction::OpenAsTab(uri, name) => self.open_as_tab(uri, name),
             SyncAction::RemoveFromSpotify(id) => self.remove_tab_from_spotify(id),
             SyncAction::SetEverywhere(id, on) => self.set_everywhere(id, on),
+            SyncAction::PutOnSpotify(id) => self.put_on_spotify(id),
         }
     }
 
@@ -424,7 +425,8 @@ impl Controller {
         }
         // One being made here may be in the folder before it's known here.
         let making = (self.state.library.playlists().iter())
-            .any(|list| list.sync.as_ref().is_some_and(|link| link.uri.is_empty()));
+            .filter_map(|list| list.sync.as_ref())
+            .any(|link| link.kind == LinkKind::Synced && link.uri.is_empty());
         for (uri, name) in folder.iter().filter(|_| !making) {
             let library = &self.state.library;
             if library.synced(uri).is_none() && !library.synced_seen.contains(uri) {
@@ -524,7 +526,10 @@ impl Controller {
         let Some(list) = self.state.library.get(id) else {
             return;
         };
-        let Some(link) = list.sync.as_ref().filter(|link| link.kind == LinkKind::Opened) else {
+        // Still being put on Spotify: nothing there yet.
+        let Some(link) = (list.sync.as_ref())
+            .filter(|link| link.kind == LinkKind::Opened && !link.uri.is_empty())
+        else {
             return;
         };
         let name = list.name.clone();
@@ -821,6 +826,80 @@ impl Controller {
                 list.sync = None;
                 self.state.sync.remove(&id);
                 self.state.error = Some(format!("Couldn't sync the playlist: {error}"));
+            }
+        }
+    }
+
+    /// Puts local tab `id` on Spotify: a new private playlist, first in the
+    /// account's list, which the tab is then kept the same as, as if
+    /// opened from it. Only a tab of Spotify songs, as Spotify takes only
+    /// its own.
+    fn put_on_spotify(&mut self, id: PlaylistId) {
+        let Some(list) = self.state.library.get(id) else {
+            return;
+        };
+        if list.sync.is_some() {
+            return;
+        }
+        let SessionState::Ready { user } = &self.state.session else {
+            self.state.error = Some("Sign in to put a playlist on Spotify.".into());
+            return;
+        };
+        let others = (list.entries().iter())
+            .filter(|entry| !entry.track.uri.is_spotify())
+            .count();
+        if others > 0 {
+            let songs = match others {
+                1 => "a song".to_string(),
+                n => format!("{n} songs"),
+            };
+            self.state.error = Some(format!(
+                "“{}” has {songs} not from Spotify, so it can't be put there: Spotify takes only its own songs.",
+                list.name
+            ));
+            return;
+        }
+        let name = list.name.clone();
+        // Made on Spotify first: the URI follows. Never saved without it.
+        let link = Link::opened(String::new(), name.clone(), user.clone());
+        if let Some(list) = self.state.library.get_mut(id) {
+            list.sync = Some(link);
+        }
+        self.state.sync.insert(id, SyncStatus::Waiting);
+        self.mark_unsaved();
+        self.send(Command::PutOnSpotify { list: id, name });
+    }
+
+    /// Tab `id`'s Spotify playlist was made, or not: its songs follow.
+    pub(super) fn put_on_spotify_done(&mut self, id: PlaylistId, result: Result<String, String>) {
+        let making = (self.state.library.get(id))
+            .and_then(|list| list.sync.as_ref())
+            .is_some_and(|link| link.kind == LinkKind::Opened && link.uri.is_empty());
+        match result {
+            Ok(uri) if making => {
+                let Some(list) = self.state.library.get_mut(id) else {
+                    return;
+                };
+                let name = list.name.clone();
+                if let Some(link) = list.sync.as_mut() {
+                    link.uri = uri;
+                    // Sent as a rename would be, should it change meanwhile.
+                    link.name = name.clone();
+                }
+                self.state.notice =
+                    Some(format!("“{name}” is on Spotify now: kept the same both ways."));
+                self.mark_unsaved();
+                self.sync_if_due(id, false, true);
+            }
+            // Closed meanwhile: the empty playlist stays on Spotify, harmless.
+            Ok(uri) => log::info!("a playlist put on Spotify was closed first: {uri}"),
+            Err(error) => {
+                if making && let Some(list) = self.state.library.get_mut(id) {
+                    list.sync = None;
+                    self.state.sync.remove(&id);
+                    self.mark_unsaved();
+                }
+                self.state.error = Some(format!("Couldn't put the playlist on Spotify: {error}"));
             }
         }
     }

@@ -14,7 +14,7 @@ pub(crate) use order::Snapshot;
 pub use order::{Order, SortHeaders};
 
 use super::song::SongUri;
-use super::sync::{ItemId, Link, Position};
+use super::sync::{ItemId, Link, LinkKind, Position};
 
 /// Unique for the app's lifetime and persisted, so the same song added twice
 /// is two entries.
@@ -307,6 +307,13 @@ impl Playlist {
         let mut marked = HashSet::new();
         self.play_next
             .retain(|id| seen.contains(id) && marked.insert(*id));
+        // Put on Spotify as the app closed, its playlist never known here:
+        // it stays local.
+        if (self.sync.as_ref())
+            .is_some_and(|link| link.kind == LinkKind::Opened && link.uri.is_empty())
+        {
+            self.sync = None;
+        }
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -324,6 +331,18 @@ impl Playlist {
         self.sync
             .as_ref()
             .is_some_and(|link| link.kind == super::sync::LinkKind::Opened)
+    }
+
+    /// On all the account's devices: whether its metadata playlist is made
+    /// yet (None: not on them).
+    pub fn everywhere(&self) -> Option<bool> {
+        let link = self.sync.as_ref()?;
+        link.meta.as_ref().map(|meta| !meta.is_empty())
+    }
+
+    /// On Spotify, its playlist made there (not still being put there).
+    pub fn on_spotify_made(&self) -> bool {
+        self.on_spotify() && self.sync.as_ref().is_some_and(|link| !link.uri.is_empty())
     }
 
     /// It's someone else's Spotify playlist, opened as a tab: its songs

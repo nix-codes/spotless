@@ -22,7 +22,10 @@ impl Controller {
         let Some(list) = self.state.library.get(id) else {
             return;
         };
-        let Some(link) = list.sync.as_ref().filter(|link| link.kind == LinkKind::Opened) else {
+        // Still being put on Spotify: nothing there yet.
+        let Some(link) = (list.sync.as_ref())
+            .filter(|link| link.kind == LinkKind::Opened && !link.uri.is_empty())
+        else {
             return;
         };
         if on == link.meta.is_some() {
@@ -149,7 +152,10 @@ impl Controller {
     /// metadata playlists were deleted.
     pub(super) fn read_meta_folder(&mut self) {
         let ticked = (self.state.library.playlists().iter())
-            .filter_map(|list| list.sync.as_ref()?.meta_uri().map(String::from))
+            .filter_map(|list| {
+                let link = list.sync.as_ref()?;
+                Some((link.meta_uri()?.to_string(), link.uri.clone()))
+            })
             .collect();
         self.send(Command::MetaFolder { ticked });
     }
@@ -160,7 +166,11 @@ impl Controller {
     /// Only for the account that opened the tab; only Spotify's word that
     /// a metadata playlist was deleted takes one off.
     pub(super) fn meta_folder_read(&mut self, result: Result<Metas, String>) {
-        let Metas { lists, deleted } = match result {
+        let Metas {
+            lists,
+            deleted,
+            gone,
+        } = match result {
             Ok(metas) => metas,
             Err(error) => return log::warn!("unable to read the [spotless-sync] folder: {error}"),
         };
@@ -203,7 +213,17 @@ impl Controller {
                 continue;
             };
             let (id, name, by_folder) = (list.id, list.name.clone(), link.by_folder);
-            if by_folder {
+            if gone.contains(&meta) {
+                // Its playlist deleted or unfollowed: the tab stays, local,
+                // on every device.
+                if let Some(link) = self.link_mut(id) {
+                    link.meta = None;
+                }
+                self.unsync(id);
+                self.state.notice = Some(format!(
+                    "“{name}” was removed from Spotify, so it's only here now."
+                ));
+            } else if by_folder {
                 self.apply(PlaylistsAction::ClosePlaylist(id));
                 self.state.notice = Some(format!(
                     "“{name}” was taken off your other devices, so it's closed here too."

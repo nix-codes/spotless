@@ -4,7 +4,7 @@
 
 use super::Worker;
 use crate::backend::{Command, Event};
-use crate::spotify::{everywhere, synced};
+use crate::spotify::{everywhere, playlists, synced};
 
 impl Worker {
     /// Syncs a playlist, makes one's Spotify playlist, or reads the folder.
@@ -56,6 +56,18 @@ impl Worker {
                 if !sent {
                     let result = Err("Sign in to sync a playlist.".to_string());
                     (self.emit)(Event::SyncCreated { list, result });
+                }
+            }
+            Command::PutOnSpotify { list, name } => {
+                let sent = self.on_session(move |session| async move {
+                    let result = playlists::create(&session, &name, true, &[])
+                        .await
+                        .map_err(|e| format!("{e:#}"));
+                    Event::PutOnSpotify { list, result }
+                });
+                if !sent {
+                    let result = Err("Sign in to put a playlist on Spotify.".to_string());
+                    (self.emit)(Event::PutOnSpotify { list, result });
                 }
             }
             Command::SyncFolder { linked } => {

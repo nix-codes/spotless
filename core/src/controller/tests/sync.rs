@@ -1213,3 +1213,121 @@ fn only_tabs_opened_from_spotify_and_by_their_account_are_removed() {
     assert!(rig.controller.state().error.is_some());
     assert!(link(&rig, list).is_some());
 }
+
+/// A local tab "Gym" of songs 1 and 2, put on Spotify, its songs sent.
+fn put_gym(rig: &mut Rig) -> PlaylistId {
+    ready(rig);
+    rig.controller
+        .apply(PlaylistsAction::NewPlaylistWith(tracks([1, 2])));
+    let list = rig.controller.state().viewed;
+    rig.controller
+        .apply(PlaylistsAction::RenamePlaylist(list, "Gym".into()));
+    rig.sent();
+    rig.controller.apply(SyncAction::PutOnSpotify(list));
+    assert!(rig.sent().iter().any(
+        |c| matches!(c, Command::PutOnSpotify { list: l, name } if *l == list && name == "Gym")
+    ));
+    let gym = rig.controller.state().library.get(list).unwrap();
+    // The cloud at once, waiting.
+    assert!(gym.on_spotify() && !gym.on_spotify_made());
+    assert_eq!(
+        rig.controller.state().sync.get(&list),
+        Some(&SyncStatus::Waiting)
+    );
+    rig.tell(Event::PutOnSpotify {
+        list,
+        result: Ok(MINE.into()),
+    });
+    assert!(rig.controller.state().notice.as_deref().unwrap().contains("on Spotify now"));
+    let job = jobs(rig).pop().expect("its songs sent");
+    assert_eq!(job.uri, MINE);
+    assert!(job.base.is_empty());
+    assert_eq!(job.local.len(), 2);
+    assert_eq!(job.position, None);
+    rig.tell(Event::Synced {
+        list,
+        result: Ok(done(&job, &[1, 2], None)),
+    });
+    list
+}
+
+#[test]
+fn a_tab_put_on_spotify_is_kept_the_same_as_its_new_playlist() {
+    let mut rig = Rig::new("put-on-spotify");
+    let list = put_gym(&mut rig);
+    let link = link(&rig, list).unwrap();
+    assert_eq!(link.kind, LinkKind::Opened);
+    assert_eq!(link.account, "me");
+    assert!(!link.followed && link.meta.is_none());
+    assert_eq!(link.base, [item(1), item(2)]);
+    assert_eq!(
+        rig.controller.state().sync.get(&list),
+        Some(&SyncStatus::UpToDate)
+    );
+    // Not one of the Spotless folder's: its position stays here.
+    assert!(!rig.controller.state().library.synced_seen.contains(&MINE.to_string()));
+    let second = rig.controller.state().library.get(list).unwrap().entries()[1].id;
+    rig.controller.apply(PlaybackAction::PlayEntry(list, second));
+    rig.controller.save();
+    assert!(jobs(&mut rig).iter().all(|job| job.position.is_none()));
+    // And it can go on all devices now.
+    rig.controller.apply(SyncAction::SetEverywhere(list, true));
+    assert!(rig.sent().iter().any(|c| matches!(c, Command::Tick { real, .. } if real == MINE)));
+}
+
+#[test]
+fn only_a_tab_of_spotify_songs_is_put_on_spotify_signed_in() {
+    let mut rig = Rig::new("put-on-spotify-refused");
+    let mut songs = tracks([1]);
+    songs.push(not_spotify(2));
+    songs.push(not_spotify(3));
+    rig.controller.apply(PlaylistsAction::NewPlaylistWith(songs));
+    let list = rig.controller.state().viewed;
+    rig.controller.apply(SyncAction::PutOnSpotify(list));
+    assert!(rig.controller.state().error.as_deref().unwrap().contains("Sign in"));
+    ready(&mut rig);
+    rig.sent();
+    rig.controller.apply(SyncAction::PutOnSpotify(list));
+    let state = rig.controller.state();
+    assert!(state.library.get(list).unwrap().sync.is_none());
+    assert!(state.error.as_deref().unwrap().contains("2 songs not from Spotify"));
+    assert!(!rig.sent().iter().any(|c| matches!(c, Command::PutOnSpotify { .. })));
+}
+
+#[test]
+fn not_put_on_spotify_the_tab_stays_local_and_says_why() {
+    let mut rig = Rig::new("put-on-spotify-fails");
+    ready(&mut rig);
+    rig.controller
+        .apply(PlaylistsAction::NewPlaylistWith(tracks([1])));
+    let list = rig.controller.state().viewed;
+    rig.controller.apply(SyncAction::PutOnSpotify(list));
+    // Nothing to remove or tick while it's being made.
+    rig.sent();
+    rig.controller.apply(SyncAction::RemoveFromSpotify(list));
+    rig.controller.apply(SyncAction::SetEverywhere(list, true));
+    assert!(rig.sent().is_empty());
+    rig.tell(Event::PutOnSpotify {
+        list,
+        result: Err("no".into()),
+    });
+    let state = rig.controller.state();
+    assert!(state.library.get(list).unwrap().sync.is_none());
+    assert_eq!(state.sync.get(&list), None);
+    assert!(state.error.as_deref().unwrap().contains("Couldn't put"));
+}
+
+#[test]
+fn a_tab_still_being_put_on_spotify_as_the_app_closes_stays_local() {
+    let mut rig = Rig::new("put-on-spotify-closed");
+    ready(&mut rig);
+    rig.controller
+        .apply(PlaylistsAction::NewPlaylistWith(tracks([1])));
+    let list = rig.controller.state().viewed;
+    rig.controller.apply(SyncAction::PutOnSpotify(list));
+    rig.controller.save();
+    let (library, _) = store::load_library(&rig.controller.paths);
+    let saved = library.get(list).unwrap();
+    assert!(saved.sync.is_none());
+    assert_eq!(saved.len(), 1);
+}

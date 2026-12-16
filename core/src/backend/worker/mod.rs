@@ -547,6 +547,7 @@ impl Worker {
             | Command::CopyToSpotify { .. } => self.handle_spotify_lists(command),
             Command::Sync { .. }
             | Command::CreateSynced { .. }
+            | Command::PutOnSpotify { .. }
             | Command::SyncFolder { .. }
             | Command::Tick { .. }
             | Command::Untick { .. }

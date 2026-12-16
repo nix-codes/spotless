@@ -36,6 +36,10 @@ pub struct Metas {
     /// Of the metadata playlists asked about, those not in it that
     /// Spotify says don't exist.
     pub deleted: Vec<String>,
+    /// Of those, the ones whose real playlist went too: deleted, or no
+    /// longer in the account's list (unfollowed), rather than taken off
+    /// all devices alone.
+    pub gone: Vec<String>,
 }
 
 /// The metadata playlists in the account's list, in order; none when it
@@ -65,8 +69,10 @@ fn lists_in(root: &SelectedListContent) -> Vec<MetaList> {
 
 /// Reads the folder, deleting a second metadata playlist of the same real
 /// one (two devices put it on all devices at once), and tells which of
-/// `ticked` (metadata playlists here, by URI), not in it, were deleted.
-pub async fn read_folder(session: &Session, ticked: &[String]) -> Result<Metas> {
+/// `ticked` (metadata playlists here, by URI, each with its real
+/// playlist's), not in it, were deleted, and whether their real playlists
+/// went too.
+pub async fn read_folder(session: &Session, ticked: &[(String, String)]) -> Result<Metas> {
     let mut seen = HashSet::new();
     let (kept, extra): (Vec<MetaList>, Vec<MetaList>) = read(session)
         .await?
@@ -79,17 +85,37 @@ pub async fn read_folder(session: &Session, ticked: &[String]) -> Result<Metas> 
     }
     let lists: Vec<(String, String)> = kept.into_iter().map(|list| (list.uri, list.of)).collect();
     let mut deleted = Vec::new();
-    for uri in ticked {
+    let mut gone = Vec::new();
+    let mut listed: Option<HashSet<String>> = None;
+    for (uri, real) in ticked {
         if lists.iter().any(|(listed, _)| listed == uri) {
             continue;
         }
         match synced::is_deleted(session, uri).await {
             Ok(true) => deleted.push(uri.clone()),
-            Ok(false) => {}
-            Err(e) => log::warn!("unable to tell whether {uri} was deleted: {e:#}"),
+            Ok(false) => continue,
+            Err(e) => {
+                log::warn!("unable to tell whether {uri} was deleted: {e:#}");
+                continue;
+            }
+        }
+        // Taken off all devices, or its real playlist deleted or
+        // unfollowed: the tab closes for the one, stays local for the other.
+        if listed.is_none() {
+            let root = synced::rootlist(session).await?;
+            listed = Some(root.contents.items.iter().map(|item| item.uri().to_string()).collect());
+        }
+        let in_list = listed.as_ref().is_some_and(|listed| listed.contains(real));
+        let real_gone = !in_list || synced::is_deleted(session, real).await.unwrap_or(false);
+        if real_gone {
+            gone.push(uri.clone());
         }
     }
-    Ok(Metas { lists, deleted })
+    Ok(Metas {
+        lists,
+        deleted,
+        gone,
+    })
 }
 
 /// Puts playlist `real` on all devices: makes its metadata playlist, last

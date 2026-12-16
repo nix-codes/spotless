@@ -381,6 +381,7 @@ impl Controller {
                 Event::SyncGone { list } => self.sync_gone(list),
                 Event::SyncCreated { list, result } => self.sync_created(list, result),
                 Event::SyncNameTaken { list } => self.sync_name_taken(list),
+                Event::PutOnSpotify { list, result } => self.put_on_spotify_done(list, result),
                 Event::SyncFolder(result) => self.sync_folder_read(result),
                 Event::Ticked { list, result } => self.ticked(list, result),
                 Event::Unticked(result) => self.unticked(result),
