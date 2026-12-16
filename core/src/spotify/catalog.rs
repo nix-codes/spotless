@@ -121,6 +121,8 @@ pub async fn playlists(session: &Session) -> Result<Vec<SpotifyPlaylist>> {
     }];
     let mut owners = Vec::new();
     let mut from = 0;
+    // The [spotless-sync] folder's are Spotless's own, not to show.
+    let mut hidden_until: Option<String> = None;
     loop {
         let bytes = session
             .spclient()
@@ -130,6 +132,18 @@ pub async fn playlists(session: &Session) -> Result<Vec<SpotifyPlaylist>> {
         let list = SelectedListContent::parse_from_bytes(&bytes)?;
         let contents = &list.contents;
         for (item, meta) in contents.items.iter().zip(contents.meta_items.iter()) {
+            if let Some(end) = &hidden_until {
+                if item.uri() == end {
+                    hidden_until = None;
+                }
+                continue;
+            }
+            if super::synced::starts_folder(item.uri(), super::synced::META_FOLDER) {
+                let group = item.uri().trim_start_matches("spotify:start-group:");
+                let group = group.split(':').next().unwrap_or_default();
+                hidden_until = Some(format!("spotify:end-group:{group}"));
+                continue;
+            }
             if !item.uri().starts_with("spotify:playlist:") {
                 continue;
             }

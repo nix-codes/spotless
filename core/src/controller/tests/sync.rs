@@ -6,15 +6,15 @@ use crate::spotify::synced::{Changed, Done, Folder, Job, Remote};
 
 const URI: &str = "spotify:playlist:gym";
 
-fn item(n: u64) -> ItemId {
+pub(super) fn item(n: u64) -> ItemId {
     ItemId(format!("{n:04x}"))
 }
 
-fn ready(rig: &mut Rig) {
+pub(super) fn ready(rig: &mut Rig) {
     rig.tell(Event::Session(SessionState::Ready { user: "me".into() }));
 }
 
-fn jobs(rig: &mut Rig) -> Vec<Job> {
+pub(super) fn jobs(rig: &mut Rig) -> Vec<Job> {
     rig.sent()
         .into_iter()
         .filter_map(|command| match command {
@@ -26,7 +26,7 @@ fn jobs(rig: &mut Rig) -> Vec<Job> {
 
 /// Spotify's answer: these songs (by number: item and track
 /// alike), the job's songs given their items by track.
-fn done(job: &Job, songs: &[u64], position: Option<Position>) -> Done {
+pub(super) fn done(job: &Job, songs: &[u64], position: Option<Position>) -> Done {
     let sent = job
         .local
         .iter()
@@ -40,6 +40,7 @@ fn done(job: &Job, songs: &[u64], position: Option<Position>) -> Done {
             revision: songs.iter().map(|&n| n as u8).collect(),
             name: "Gym".into(),
             description: position.as_ref().map(Position::encode).unwrap_or_default(),
+            owner: String::new(),
             songs: songs
                 .iter()
                 .map(|&n| (item(n), format!("spotify:track:{n}")))
@@ -694,11 +695,11 @@ fn a_synced_playlist_s_duplicate_is_local() {
     assert!(jobs(&mut rig).is_empty());
 }
 
-const MINE: &str = "spotify:playlist:mine";
+pub(super) const MINE: &str = "spotify:playlist:mine";
 
 /// The account's playlists as Browse read them: "Mine", and someone
 /// else's "Theirs".
-fn listed(rig: &mut Rig) {
+pub(super) fn listed(rig: &mut Rig) {
     let playlist = |uri: &str, name: &str, owner: Option<&str>| SpotifyPlaylist {
         uri: uri.into(),
         name: name.into(),
@@ -713,7 +714,7 @@ fn listed(rig: &mut Rig) {
 }
 
 /// The account's playlist "Gym", of songs 1 and 2, opened as a tab.
-fn opened_gym(rig: &mut Rig) -> PlaylistId {
+pub(super) fn opened_gym(rig: &mut Rig) -> PlaylistId {
     ready(rig);
     listed(rig);
     open_gym(rig)
@@ -753,7 +754,7 @@ fn open_gym(rig: &mut Rig) -> PlaylistId {
     list
 }
 
-fn link(rig: &Rig, list: PlaylistId) -> Option<Link> {
+pub(super) fn link(rig: &Rig, list: PlaylistId) -> Option<Link> {
     rig.controller.state().library.get(list)?.sync.clone()
 }
 
@@ -856,10 +857,10 @@ fn only_spotify_playlists_open_as_tabs_signed_in() {
     assert!(jobs(&mut rig).is_empty());
 }
 
-const THEIRS: &str = "spotify:playlist:theirs";
+pub(super) const THEIRS: &str = "spotify:playlist:theirs";
 
 /// Someone else's playlist "Theirs", of songs 1 and 2, opened as a tab.
-fn opened_theirs(rig: &mut Rig) -> PlaylistId {
+pub(super) fn opened_theirs(rig: &mut Rig) -> PlaylistId {
     ready(rig);
     listed(rig);
     rig.sent();

@@ -545,7 +545,12 @@ impl Worker {
             | Command::UnlistSpotifyPlaylist { .. }
             | Command::RelistSpotifyPlaylist(_)
             | Command::CopyToSpotify { .. } => self.handle_spotify_lists(command),
-            Command::Sync { .. } | Command::CreateSynced { .. } | Command::SyncFolder { .. } => {
+            Command::Sync { .. }
+            | Command::CreateSynced { .. }
+            | Command::SyncFolder { .. }
+            | Command::Tick { .. }
+            | Command::Untick { .. }
+            | Command::MetaFolder { .. } => {
                 self.handle_sync(command)
             }
             Command::MeasureStorage | Command::ClearCache(_) => self.handle_storage(command),

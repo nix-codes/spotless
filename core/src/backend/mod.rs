@@ -34,7 +34,7 @@ use crate::playback::transport::Request;
 use crate::spotify::code::{CodeImage, CodeTarget};
 use crate::spotify::queue::SpotifyQueue;
 use crate::spotify::session::AudioCache;
-use crate::spotify::synced;
+use crate::spotify::{everywhere, synced};
 use crate::spotify::webapi::SearchPage;
 
 mod worker;
@@ -178,6 +178,18 @@ pub(crate) enum Command {
     /// playlists synced here) Spotify says were deleted; answered with
     /// `Event::SyncFolder`.
     SyncFolder { linked: Vec<String> },
+    /// Puts playlist `real`, tab `list`'s, on all the account's devices:
+    /// makes its metadata playlist, or finds it; answered with
+    /// `Event::Ticked`.
+    Tick { list: PlaylistId, real: String },
+    /// Takes playlist `real` off all the account's devices: deletes its
+    /// metadata playlists, as the [spotless-sync] folder has them;
+    /// answered with `Event::Unticked`.
+    Untick { real: String },
+    /// The [spotless-sync] folder's metadata playlists, and which of
+    /// `ticked` (those here) Spotify says were deleted; answered with
+    /// `Event::MetaFolder`.
+    MetaFolder { ticked: Vec<String> },
 }
 
 /// What the Spotify tab asks of the account's queue.
@@ -388,6 +400,16 @@ pub(crate) enum Event {
     },
     /// The Spotless folder's playlists, and the synced ones deleted.
     SyncFolder(Result<synced::Folder, String>),
+    /// Tab `list`'s playlist put on all devices: its metadata playlist's
+    /// URI, or why not.
+    Ticked {
+        list: PlaylistId,
+        result: Result<String, String>,
+    },
+    /// A playlist taken off all devices, or why not.
+    Unticked(Result<(), String>),
+    /// The [spotless-sync] folder, as read.
+    MetaFolder(Result<everywhere::Metas, String>),
     /// Spotify told of a change to one of the account's playlists.
     PlaylistChanged(synced::Changed),
     /// Spotify told of a change to the account's list of playlists.

@@ -20,6 +20,11 @@ pub struct Library {
     /// stays closed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub synced_seen: Vec<String>,
+    /// The metadata playlists of the [spotless-sync] folder this device
+    /// has known, by URI: the playlist of one not among them opens as a
+    /// tab; one closed here stays closed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub everywhere_seen: Vec<String>,
 }
 
 impl Default for Library {
@@ -35,6 +40,7 @@ impl Library {
             next_entry_id: 1,
             next_playlist_id: 1,
             synced_seen: Vec::new(),
+            everywhere_seen: Vec::new(),
         }
     }
 
@@ -109,6 +115,13 @@ impl Library {
         self.playlists
             .iter()
             .find(|list| list.sync.as_ref().is_some_and(|link| link.uri == uri))
+    }
+
+    /// The playlist on all devices whose metadata playlist this is, by URI.
+    pub fn by_meta(&self, meta: &str) -> Option<&Playlist> {
+        self.playlists.iter().find(|list| {
+            (list.sync.as_ref()).is_some_and(|link| link.meta_uri() == Some(meta))
+        })
     }
 
     /// Adds a playlist as the last tab.

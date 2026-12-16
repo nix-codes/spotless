@@ -65,6 +65,7 @@ impl Controller {
             SyncAction::OpenSynced(uri, name) => self.open_synced(uri, name),
             SyncAction::OpenAsTab(uri, name) => self.open_as_tab(uri, name),
             SyncAction::RemoveFromSpotify(id) => self.remove_tab_from_spotify(id),
+            SyncAction::SetEverywhere(id, on) => self.set_everywhere(id, on),
         }
     }
 
@@ -89,7 +90,7 @@ impl Controller {
 
     /// Sends playlist `id`'s changes, if it has any, or whatever it has
     /// with `force` (Spotify's side may have changed).
-    fn sync_if_due(&mut self, id: PlaylistId, leaving: bool, force: bool) {
+    pub(super) fn sync_if_due(&mut self, id: PlaylistId, leaving: bool, force: bool) {
         let position = self.position_due(id, leaving);
         let Some(list) = self.state.library.get(id) else {
             return;
@@ -134,6 +135,7 @@ impl Controller {
                 .collect(),
             rename: (renamed && !followed).then(|| list.name.clone()),
             position,
+            meta: link.meta_uri().map(String::from),
         };
         self.send(Command::Sync { list: id, job });
     }
@@ -313,6 +315,11 @@ impl Controller {
         }
         let link = list.sync.get_or_insert_with(Link::default);
         link.name = done.remote.name.clone();
+        // Whose it is, as Spotify says: one opened by itself on another
+        // device's word isn't known until read.
+        if link.kind == LinkKind::Opened && !done.remote.owner.is_empty() {
+            link.followed = done.remote.owner != link.account;
+        }
         link.base = remote;
         link.revision = ItemId::from_bytes(&done.remote.revision).0;
 
@@ -339,8 +346,13 @@ impl Controller {
     }
 
     /// Spotify told of a playlist's change: a synced one's is read, unless
-    /// it's the revision Spotless has.
+    /// it's the revision Spotless has; one's metadata playlist's (its
+    /// position, on all devices), it's read.
     pub(super) fn playlist_changed(&mut self, changed: Changed) {
+        if let Some(list) = self.state.library.by_meta(&changed.uri) {
+            let id = list.id;
+            return self.sync_if_due(id, false, true);
+        }
         let revision = ItemId::from_bytes(&changed.revision).0;
         let Some(list) = self.state.library.synced(&changed.uri) else {
             return;
@@ -357,8 +369,10 @@ impl Controller {
 
     /// Signed in, or the account's list of playlists changed: reads the
     /// Spotless folder, for playlists new to this device or deleted, then
-    /// catches up with every synced playlist.
+    /// catches up with every synced playlist; and the [spotless-sync]
+    /// folder, for those on all devices.
     pub(super) fn sync_on_connect(&mut self) {
+        self.read_meta_folder();
         let linked = (self.state.library.playlists().iter())
             .filter_map(|list| list.sync.as_ref())
             .filter(|link| link.kind == LinkKind::Synced && !link.uri.is_empty())
@@ -560,6 +574,7 @@ impl Controller {
             return;
         }
         let name = self.state.library.get(id).map(|list| list.name.clone());
+        self.take_off_everywhere(id);
         self.unsync(id);
         self.state.notice = Some(format!(
             "“{}” was deleted on Spotify, so it's only here now.",
@@ -580,6 +595,7 @@ impl Controller {
         let items = (list.entries().iter())
             .filter_map(|entry| Some((entry.id, entry.item.clone()?)))
             .collect();
+        self.take_off_everywhere(id);
         self.unsync(id);
         self.unlinked = Some(Unlinked {
             list: id,
@@ -607,11 +623,19 @@ impl Controller {
             return;
         }
         list.set_items(&unlinked.items);
-        list.sync = Some(unlinked.link);
+        let everywhere = unlinked.link.meta.is_some();
+        list.sync = Some(Link {
+            meta: None,
+            ..unlinked.link
+        });
         let id = unlinked.list;
         self.state.sync.insert(id, SyncStatus::Waiting);
         self.mark_unsaved();
         self.sync_if_due(id, false, true);
+        // Its metadata playlist went with it: made again.
+        if everywhere {
+            self.set_everywhere(id, true);
+        }
     }
 
     /// The songs of `tracks` playlist `id` takes, and how many it leaves
@@ -812,7 +836,7 @@ impl Controller {
     }
 
     /// Playlist `id` stays here as it is, not synced.
-    fn unsync(&mut self, id: PlaylistId) {
+    pub(super) fn unsync(&mut self, id: PlaylistId) {
         if let Some(list) = self.state.library.get_mut(id) {
             list.sync = None;
             list.clear_items();

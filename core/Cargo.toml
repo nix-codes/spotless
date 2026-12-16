@@ -105,6 +105,10 @@ name = "opened_tabs"
 required-features = ["probes"]
 
 [[example]]
+name = "everywhere"
+required-features = ["probes"]
+
+[[example]]
 name = "follow_probe"
 required-features = ["probes"]
 

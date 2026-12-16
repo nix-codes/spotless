@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 mod browse;
 mod lastfm;
+mod everywhere;
 mod listenbrainz;
 mod loved;
 mod persist;
@@ -99,6 +100,11 @@ pub struct Controller {
     /// The tab made local as its playlist was deleted from Browse, for
     /// UNDO.
     unlinked: Option<sync::Unlinked>,
+    /// Tabs whose playlist is being put on all devices.
+    ticking: HashSet<PlaylistId>,
+    /// Playlists being taken off all devices, by URI: a folder read
+    /// meanwhile doesn't put them back.
+    unticking: HashSet<String>,
 }
 
 impl Controller {
@@ -266,6 +272,8 @@ impl Controller {
             finding: Vec::new(),
             desynced: HashSet::new(),
             unlinked: None,
+            ticking: HashSet::new(),
+            unticking: HashSet::new(),
             last_find: 0,
             recordings_asked: 0,
             loved_told: Loved::default(),
@@ -374,6 +382,9 @@ impl Controller {
                 Event::SyncCreated { list, result } => self.sync_created(list, result),
                 Event::SyncNameTaken { list } => self.sync_name_taken(list),
                 Event::SyncFolder(result) => self.sync_folder_read(result),
+                Event::Ticked { list, result } => self.ticked(list, result),
+                Event::Unticked(result) => self.unticked(result),
+                Event::MetaFolder(result) => self.meta_folder_read(result),
                 Event::PlaylistChanged(changed) => self.playlist_changed(changed),
                 Event::PlaylistsChanged => self.sync_on_connect(),
                 Event::CodeRead(id, result) => self.code_read(id, result),

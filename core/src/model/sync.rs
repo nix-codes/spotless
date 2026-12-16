@@ -80,6 +80,15 @@ pub struct Link {
     /// takes Spotify's changes and sends none, being read-only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub followed: bool,
+    /// On all the account's devices (opened ones only): its metadata
+    /// playlist in the [spotless-sync] folder, by URI, whose description
+    /// holds the position. Empty while it's being made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<String>,
+    /// Opened by itself, as another device put it on all the account's
+    /// devices: it closes as it's taken off them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_folder: bool,
 }
 
 impl Link {
@@ -94,9 +103,15 @@ impl Link {
         }
     }
 
-    /// Its description holds the position: a synced one's.
+    /// Its position is kept on Spotify: a synced one's in its
+    /// description, one on all devices' in its metadata playlist's.
     pub fn keeps_position(&self) -> bool {
-        self.kind == LinkKind::Synced
+        self.kind == LinkKind::Synced || self.meta_uri().is_some()
+    }
+
+    /// Its metadata playlist's URI, once made.
+    pub fn meta_uri(&self) -> Option<&str> {
+        self.meta.as_deref().filter(|uri| !uri.is_empty())
     }
 }
 
@@ -119,6 +134,10 @@ pub struct Position {
 
 /// 2026-01-01 00:00 UTC, in Unix seconds: when saved times count from.
 pub const EPOCH: u64 = 1_767_225_600;
+
+/// What a metadata playlist's description says to people.
+pub const META_NOTE: &str =
+    "Kept by Spotless to open this playlist on your devices. Leave it be.";
 
 /// What the description starts with: its format, and its version.
 const VERSION: &str = "s1";
@@ -170,6 +189,18 @@ impl Position {
             saved_at,
             marks,
         })
+    }
+
+    /// A metadata playlist's description: a line for people, then the
+    /// position.
+    pub fn describe(&self) -> String {
+        format!("{META_NOTE} {}", self.encode())
+    }
+
+    /// The position in a description, a synced playlist's or a metadata
+    /// playlist's: its last word.
+    pub fn from_description(text: &str) -> Option<Self> {
+        Self::decode(text.split_whitespace().last()?)
     }
 
     /// Whether it's at the same song as `other`: all a position syncs,

@@ -341,6 +341,12 @@ impl Playlist {
             .filter(|uri| !uri.is_empty())
     }
 
+    /// Its metadata playlist, by URI, once on all devices.
+    #[cfg(feature = "probes")]
+    pub fn meta_uri(&self) -> Option<&str> {
+        self.sync.as_ref()?.meta_uri()
+    }
+
     /// Every song has been sent to its Spotify playlist.
     #[cfg(feature = "probes")]
     pub fn all_sent(&self) -> bool {

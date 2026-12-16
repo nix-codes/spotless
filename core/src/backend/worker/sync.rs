@@ -1,9 +1,10 @@
 //! The worker's part in synced playlists: sending a sync, making a
-//! playlist's Spotify playlist, and reading the Spotless folder.
+//! playlist's Spotify playlist, reading the Spotless folder, and putting
+//! playlists on all devices or taking them off.
 
 use super::Worker;
 use crate::backend::{Command, Event};
-use crate::spotify::synced;
+use crate::spotify::{everywhere, synced};
 
 impl Worker {
     /// Syncs a playlist, makes one's Spotify playlist, or reads the folder.
@@ -63,6 +64,34 @@ impl Worker {
                         .await
                         .map_err(|e| format!("{e:#}"));
                     Event::SyncFolder(result)
+                });
+            }
+            Command::Tick { list, real } => {
+                let sent = self.on_session(move |session| async move {
+                    let result = everywhere::tick(&session, &real)
+                        .await
+                        .map_err(|e| format!("{e:#}"));
+                    Event::Ticked { list, result }
+                });
+                if !sent {
+                    let result = Err("offline".to_string());
+                    (self.emit)(Event::Ticked { list, result });
+                }
+            }
+            Command::Untick { real } => {
+                self.on_session(move |session| async move {
+                    let result = everywhere::untick(&session, &real)
+                        .await
+                        .map_err(|e| format!("{e:#}"));
+                    Event::Unticked(result)
+                });
+            }
+            Command::MetaFolder { ticked } => {
+                self.on_session(move |session| async move {
+                    let result = everywhere::read_folder(&session, &ticked)
+                        .await
+                        .map_err(|e| format!("{e:#}"));
+                    Event::MetaFolder(result)
                 });
             }
             _ => {}

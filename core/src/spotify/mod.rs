@@ -7,6 +7,7 @@ internal! {
     mod catalog;
     mod code;
     mod devices;
+    mod everywhere;
     mod playlists;
     mod queue;
     #[cfg(feature = "spotify-tab")]

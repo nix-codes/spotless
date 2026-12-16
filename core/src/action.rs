@@ -172,6 +172,11 @@ pub enum SyncAction {
     /// Deletes the Spotify playlist of a tab opened from the account's
     /// playlists; the tab stays, as a local one, and UNDO puts it back.
     RemoveFromSpotify(PlaylistId),
+    /// Puts the playlist of a tab opened from the account's playlists on
+    /// all the account's devices (it opens there by itself, at the same
+    /// song), or takes it off them (it closes there, if it opened by
+    /// itself).
+    SetEverywhere(PlaylistId, bool),
 }
 
 /// What shows below the player (PL, EQ, VIS) and how: the equaliser, the deck, the time.

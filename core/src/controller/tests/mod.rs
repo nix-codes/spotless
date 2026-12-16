@@ -21,6 +21,7 @@ use std::sync::mpsc;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 mod browse;
+mod everywhere;
 mod loved;
 mod listenbrainz;
 mod persist;
