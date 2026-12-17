@@ -211,6 +211,7 @@ pub(crate) mod fake {
         pub started: bool,
         pub starts: usize,
         pub stops: usize,
+        pub idles: usize,
     }
 
     pub struct FakeSink(pub Arc<Mutex<Heard>>);
@@ -227,6 +228,10 @@ pub(crate) mod fake {
             let mut heard = self.0.lock().unwrap();
             heard.started = false;
             heard.stops += 1;
+        }
+
+        fn idle(&mut self) {
+            self.0.lock().unwrap().idles += 1;
         }
 
         fn write(&mut self, samples: Vec<f32>, _volume: f32) -> Result<(), SinkError> {

@@ -46,6 +46,11 @@ impl Controller {
                 self.mark_unsaved();
                 self.send(Command::Output(output));
             }
+            SettingsAction::SetReleaseOutput(on) => {
+                state.settings.release_output = on;
+                self.mark_unsaved();
+                self.audio.set_release_output(on);
+            }
             SettingsAction::ClearCache(store) => self.send(Command::ClearCache(store)),
             SettingsAction::SetSearchApp(client_id) => {
                 let client_id = Some(client_id.trim().to_string()).filter(|id| !id.is_empty());

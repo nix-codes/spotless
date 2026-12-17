@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,13 @@ use crate::model::SongUri;
 
 /// How often the position is told while a song plays.
 const POSITION_EVERY: Duration = Duration::from_secs(1);
+/// How long the output is stopped before it's told it's idle
+/// ([`AudioSink::idle`]).
+const IDLE_AFTER: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(30)
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -103,6 +110,7 @@ impl Player {
                         source,
                         sink: make_sink(),
                         sink_running: false,
+                        sink_stopped: None,
                         inputs,
                         received,
                         on_event,
@@ -225,6 +233,8 @@ struct Inner {
     source: Arc<dyn Source>,
     sink: Box<dyn AudioSink>,
     sink_running: bool,
+    /// When the output stopped, until it's told it's idle.
+    sink_stopped: Option<Instant>,
     /// For openings to hand their song back.
     inputs: Sender<Input>,
     received: Receiver<Input>,
@@ -249,6 +259,19 @@ impl Inner {
                     Ok(input) => Some(input),
                     Err(TryRecvError::Empty) => None,
                     Err(TryRecvError::Disconnected) => break,
+                }
+            } else if let Some(stopped) = self.sink_stopped {
+                match self
+                    .received
+                    .recv_timeout(IDLE_AFTER.saturating_sub(stopped.elapsed()))
+                {
+                    Ok(input) => Some(input),
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.sink_stopped = None;
+                        self.sink.idle();
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
             } else {
                 match self.received.recv() {
@@ -637,6 +660,7 @@ impl Inner {
         if self.sink_running {
             return;
         }
+        self.sink_stopped = None;
         match self.sink.start() {
             Ok(()) => self.sink_running = true,
             // The output said why; play tries it again.
@@ -648,6 +672,7 @@ impl Inner {
         if self.sink_running {
             self.sink.stop();
             self.sink_running = false;
+            self.sink_stopped = Some(Instant::now());
         }
     }
 }
@@ -863,5 +888,21 @@ mod tests {
         test.player.stop();
         test.until(|e| *e == Event::Stopped { request });
         assert!(!test.heard.lock().unwrap().started);
+    }
+
+    #[test]
+    fn a_while_paused_the_output_is_told_once_it_is_idle() {
+        let test = player(FakeSource::default().with("a", 5000, 0), Duration::ZERO);
+        let request = test.load("a", true, 0);
+        test.until(|e| matches!(e, Event::Playing { .. }));
+        test.player.pause();
+        test.until(|e| matches!(e, Event::Paused { .. }));
+        thread::sleep(IDLE_AFTER * 4);
+        assert_eq!(test.heard.lock().unwrap().idles, 1);
+        test.player.play();
+        test.until(|e| matches!(e, Event::Playing { request: r, .. } if *r == request));
+        let heard = test.heard.lock().unwrap();
+        assert!(heard.started);
+        assert_eq!(heard.starts, 2);
     }
 }

@@ -34,6 +34,11 @@ pub trait AudioSink {
     /// Queues `samples`, waiting while the queue is full. `volume` is what
     /// they were turned down by, for the analyser to take out.
     fn write(&mut self, samples: Vec<f32>, volume: f32) -> Result<(), SinkError>;
+
+    /// Stopped a while ([`super::player`]'s `IDLE_AFTER`): an output may
+    /// close the device now, for other players to use it, and open it
+    /// again on the next start.
+    fn idle(&mut self) {}
 }
 
 /// An output as librespot's player writes to it.

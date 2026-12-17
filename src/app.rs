@@ -306,6 +306,8 @@ impl App {
                     self.inputs.volume = percent;
                     actions.push(PlaybackAction::Volume(percent));
                 }
+                MediaEvent::Shuffle(on) => actions.push(PlaybackAction::SetShuffle(on)),
+                MediaEvent::Repeat(on) => actions.push(PlaybackAction::SetRepeat(on)),
                 MediaEvent::Raise => self.show_window(ctx),
                 MediaEvent::Quit => actions.push(Desktop::Quit),
                 MediaEvent::ToggleWindow if self.window_hidden => self.show_window(ctx),
@@ -496,8 +498,12 @@ impl eframe::App for App {
         self.focus.tick(ctx);
         let state = self.controller.state();
         let player = &state.now_playing();
-        self.media
-            .update(NowPlaying::from_player(player, state.settings.volume));
+        self.media.update(NowPlaying::from_player(
+            player,
+            state.settings.volume,
+            state.settings.shuffle,
+            state.settings.repeat,
+        ));
         if let Some(tray) = &mut self.tray {
             let now_playing = player
                 .track

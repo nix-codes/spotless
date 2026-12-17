@@ -173,8 +173,9 @@ allows playback in other apps for Premium accounts.
   artist's albums, adding them, and Settings. F1 lists the keys; held
   down, it shows each button's key on the button.
 - **Your desktop's controls**: media keys, the system's now-playing display
-  (MPRIS on Linux, the media overlay on Windows), and a tray icon; closing
-  the window keeps Spotless playing there.
+  (MPRIS on Linux, the media overlay on Windows, where on Linux Shuffle and
+  Repeat can be switched too), and a tray icon; closing the window keeps
+  Spotless playing there.
 - **Two looks**: Spotless Classic, and Winamp Classic, drawn with Winamp's
   own buttons, digits, font, seek bar and volume. Pick one in Settings >
   Display.
@@ -199,6 +200,10 @@ allows playback in other apps for Premium accounts.
   and −10 dBFS are fixed, to compare songs' loudness.
 - **Settings** (F10): account, search, Last.fm, audio output, volume levelling,
   interface size, skin and colour, tray, and the audio and cover caches.
+  *When paused* (desktop, off at first) lets other players use the audio
+  output after 30 seconds paused, for a sound card only one player can
+  use at a time, as on a Raspberry Pi; playing again may then take a
+  moment to start.
 - **One window, one copy**: starting Spotless again brings the running one
   forward.
 

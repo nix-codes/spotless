@@ -115,6 +115,12 @@ impl AudioSink for RodioSink {
         }
     }
 
+    fn idle(&mut self) {
+        if self.link.release_output() && self.output.take().is_some() {
+            log::info!("audio output: closed while paused, for other players");
+        }
+    }
+
     fn write(&mut self, samples: Vec<f32>, volume: f32) -> Result<(), SinkError> {
         if self.rechosen() {
             log::info!("audio output: chosen anew, reopening");

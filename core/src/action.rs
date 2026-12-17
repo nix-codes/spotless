@@ -45,6 +45,8 @@ pub enum SettingsAction {
     ListOutputs,
     /// Plays to this output (None: the system's default).
     SetOutput(Option<String>),
+    /// Closes the output after a while paused (on) or keeps it open.
+    SetReleaseOutput(bool),
 }
 
 /// Last.fm: connecting, to scrobble.

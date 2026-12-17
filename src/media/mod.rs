@@ -35,6 +35,8 @@ pub enum MediaEvent {
     SeekTo(i64),
     /// 0.0–1.0.
     Volume(f64),
+    Shuffle(bool),
+    Repeat(bool),
     Raise,
     Quit,
     /// The tray icon was clicked: show the window, or hide it.
@@ -58,10 +60,12 @@ pub struct NowPlaying {
     pub at: Option<Instant>,
     /// 0.0–1.0.
     pub volume: f64,
+    pub shuffle: bool,
+    pub repeat: bool,
 }
 
 impl NowPlaying {
-    pub fn from_player(player: &PlayerSnapshot, volume: u8) -> Self {
+    pub fn from_player(player: &PlayerSnapshot, volume: u8, shuffle: bool, repeat: bool) -> Self {
         let track = player.track.as_ref();
         Self {
             status: player.status,
@@ -76,6 +80,8 @@ impl NowPlaying {
             position_ms: player.position_now(),
             at: Some(Instant::now()),
             volume: f64::from(volume) / 100.0,
+            shuffle,
+            repeat,
         }
     }
 
@@ -89,14 +95,17 @@ impl NowPlaying {
         (ms.min(u64::from(self.length_ms)) * 1000) as i64
     }
 
-    /// Whether the desktop needs telling: a new song, status or volume, or
-    /// a position that jumped (a seek) rather than moved on.
+    /// Whether the desktop needs telling: a new song, status, volume,
+    /// Shuffle or Repeat, or a position that jumped (a seek) rather than
+    /// moved on.
     pub fn differs(&self, shown: &Self) -> bool {
         let moved = (self.position_us() - shown.position_us()).abs() > 1_500_000;
         self.status != shown.status
             || self.uri != shown.uri
             || self.cover_url != shown.cover_url
             || (self.volume - shown.volume).abs() > 0.005
+            || self.shuffle != shown.shuffle
+            || self.repeat != shown.repeat
             || moved
     }
 }

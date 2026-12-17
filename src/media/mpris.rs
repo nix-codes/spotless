@@ -124,14 +124,16 @@ async fn serve(
         .interface::<_, Player>(PATH)
         .await?;
     while let Some(now) = updates.recv().await {
-        let (song, status, volume, seeked) = {
+        let (song, status, volume, shuffle, repeat, seeked) = {
             let mut current = player.get_mut().await;
             let song = now.uri != current.now.uri || now.cover_url != current.now.cover_url;
             let status = now.status != current.now.status;
             let volume = (now.volume - current.now.volume).abs() > 0.005;
-            let seeked = !song && !status && !volume;
+            let shuffle = now.shuffle != current.now.shuffle;
+            let repeat = now.repeat != current.now.repeat;
+            let seeked = !song && !status && !volume && !shuffle && !repeat;
             current.now = now;
-            (song, status, volume, seeked)
+            (song, status, volume, shuffle, repeat, seeked)
         };
         let emitter = player.signal_emitter();
         let current = player.get().await;
@@ -143,6 +145,12 @@ async fn serve(
         }
         if volume {
             current.volume_changed(emitter).await?;
+        }
+        if shuffle {
+            current.shuffle_changed(emitter).await?;
+        }
+        if repeat {
+            current.loop_status_changed(emitter).await?;
         }
         if seeked || song {
             Player::seeked(emitter, current.now.position_us()).await?;
@@ -301,6 +309,32 @@ impl Player {
     #[zbus(property)]
     fn set_volume(&mut self, volume: f64) {
         (self.on_event)(MediaEvent::Volume(volume.clamp(0.0, 1.0)));
+    }
+
+    #[zbus(property)]
+    fn shuffle(&self) -> bool {
+        self.now.shuffle
+    }
+
+    #[zbus(property)]
+    fn set_shuffle(&mut self, on: bool) {
+        (self.on_event)(MediaEvent::Shuffle(on));
+    }
+
+    /// Repeat plays the playlist again: Spotless has no repeating one
+    /// song, so Track turns it on too, for a panel going through the three.
+    #[zbus(property)]
+    fn loop_status(&self) -> &str {
+        if self.now.repeat { "Playlist" } else { "None" }
+    }
+
+    #[zbus(property)]
+    fn set_loop_status(&mut self, status: &str) {
+        match status {
+            "None" => (self.on_event)(MediaEvent::Repeat(false)),
+            "Track" | "Playlist" => (self.on_event)(MediaEvent::Repeat(true)),
+            _ => {}
+        }
     }
 
     #[zbus(property)]

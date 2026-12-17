@@ -475,6 +475,7 @@ fn audio_link(settings: &Settings) -> Arc<AudioLink> {
     let audio = AudioLink::default();
     audio.set_equaliser(settings.equaliser);
     audio.set_output(settings.audio_output.clone());
+    audio.set_release_output(settings.release_output);
     Arc::new(audio)
 }
 

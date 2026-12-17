@@ -354,6 +354,11 @@ pub struct Settings {
     /// system's default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_output: Option<String>,
+    /// The output is closed after a while paused, for other players to
+    /// use it (a sound card with no mixer, as on a Raspberry Pi), and
+    /// opened again on Play.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub release_output: bool,
     /// The Spotify tab can be used: off (as at first) in Settings, it is
     /// never shown and Spotless never joins Spotify Connect. Always off
     /// while [`SPOTIFY_TAB`] is.
@@ -410,6 +415,7 @@ impl Default for Settings {
             audio_cache: true,
             audio_cache_mb: 2048,
             audio_output: None,
+            release_output: false,
             spotify_tab_enabled: false,
             spotify_tab: true,
             phosphor: Phosphor::default(),

@@ -854,7 +854,9 @@ mod tests {
                 | SettingsAction::NetworkBack
                 | SettingsAction::ClearCache(..) => true,
                 // Not in the app yet.
-                SettingsAction::ListOutputs | SettingsAction::SetOutput(..) => false,
+                SettingsAction::ListOutputs
+                | SettingsAction::SetOutput(..)
+                | SettingsAction::SetReleaseOutput(..) => false,
             },
             Core::LastFm(action) => match action {
                 LastFmAction::ConnectLastFm(..) | LastFmAction::DisconnectLastFm => true,

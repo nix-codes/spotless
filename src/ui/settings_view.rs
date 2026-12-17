@@ -136,6 +136,7 @@ enum Item {
     SpotifyTab,
     /// One of the outputs listed, 0 being the system's default.
     Output(usize),
+    ReleaseOutput,
     Smaller,
     Larger,
     Covers,
@@ -393,6 +394,7 @@ fn items(category: Category, view: &View, outputs: usize) -> Vec<Item> {
             .into_iter()
             .chain(SPOTIFY_TAB.then_some(Item::SpotifyTab))
             .chain((0..outputs).map(Item::Output))
+            .chain([Item::ReleaseOutput])
             .collect(),
         Category::Display => [Item::Smaller, Item::Larger, Item::Covers]
             .into_iter()
@@ -889,6 +891,19 @@ impl Controls<'_, '_> {
                 "The system's default. Change it in your system's sound settings.",
             ),
             Loadable::Loading => note(ui, palette, "Looking for outputs…"),
+        });
+        row(ui, palette, "When paused", |ui| {
+            let switch = toggle(ui, palette, settings.release_output);
+            self.ring(ui, Item::ReleaseOutput, &switch);
+            if switch.clicked() || (self.pressed)(Item::ReleaseOutput) {
+                self.actions
+                    .push(SettingsAction::SetReleaseOutput(!settings.release_output));
+            }
+            note(
+                ui,
+                palette,
+                "Lets other players use the output after 30 seconds paused. Playing again may then take a moment to start.",
+            );
         });
     }
 
