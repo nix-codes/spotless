@@ -7,6 +7,7 @@ use crate::model::SongUri;
 use crate::model::catalog::{
     Discography, FolderPlaylist, FolderSong, MegaFolder, Release, ReleaseGroup, SpotifyPlaylist,
 };
+use crate::model::sync::Link;
 use crate::model::{
     AlbumPlace, AlbumRef, ArtistRef, EntryId, Library, PlaylistId, Source, TrackRef,
 };
@@ -51,6 +52,15 @@ impl Demo {
         fill(&mut library, artist_list, &artist_songs);
         library.create("Sunday Morning");
         let list = library.get_mut(playing).expect("just made");
+        // On Spotify and on all devices, to show the cloud and ⇅.
+        list.sync = Some(Link {
+            meta: Some("spotify:playlist:demo-meta".into()),
+            ..Link::opened(
+                "spotify:playlist:demo-night-drive".into(),
+                "Night Drive".into(),
+                USER.into(),
+            )
+        });
         let now = list.entries()[NOW_PLAYING].id;
         list.set_cursor(now);
         Self {
