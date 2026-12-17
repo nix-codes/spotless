@@ -44,17 +44,19 @@ Spotless is the player I wanted instead.
   albums in their playlists, without the detours.
 - **Keyboard users**: every action has a key.
 - **Anyone using several devices** who wants this computer's music to stay
-  separate from the phone's, or the same playlists on both, synced.
+  separate from the phone's, or the same playlists on both, kept on
+  their Spotify.
 
-It isn't for you if you rely on Spotify's own playlists, recommendations
-or podcasts, or if you don't have Premium: Spotless leaves those out, and
-Spotify only allows playback in other apps for Premium accounts.
+It isn't for you if you rely on Spotify's recommendations or podcasts,
+or if you don't have Premium: Spotless leaves those out, and Spotify only
+allows playback in other apps for Premium accounts.
 
 ## Features
 
 - **Playlists in tabs.** As many as you like, saved between sessions;
   close the last one and an empty *Default* takes its place. Rename a tab
-  by double-clicking it; reorder songs and tabs by dragging.
+  by double-clicking it; reorder songs and tabs by dragging. *Duplicate*
+  in a tab's menu makes a local copy, right after it.
 - **Sort and shuffle a playlist.** SORT (on Android, hold the tab) sorts
   it by artist, with each artist's albums by date or their songs shuffled,
   shuffles all its songs or reverses it, once, like moving songs by hand;
@@ -62,24 +64,34 @@ Spotify only allows playback in other apps for Premium accounts.
   by album or artist after a sort, none after a shuffle, by where they
   came from for songs added since. HEADERS switches them off for that
   playlist.
-- **Synced playlists.** A playlist stays on the device it's on, unless you
-  sync it: *Sync* in its tab's menu (on Android, hold the tab) keeps it the
-  same on your other devices, its songs and the song it's up to (shown
-  stopped; Q marks stay on each device). If a synced playlist by that name is
-  already on Spotify, it asks first: rename this one, or replace that
-  one. Changes arrive within a second or two
-  while both are open; ones made offline go once you're back. Spotless
-  keeps it on your Spotify, as a private playlist in a *Spotless* folder,
-  so a device signing in opens it by itself. A synced tab has a ⇅ mark,
-  grey while changes wait to be sent; closing it closes it on that device
-  only. *Stop syncing* (on Android, SYNC again) asks first, then deletes
-  it from Spotify and keeps it on that device only: your other devices
-  take it away and say so. A synced playlist deleted on Spotify goes the
-  same way. Spotless takes one away only once Spotify itself answers that
-  it was deleted, never because it can't be found or read. *Your Spotify*
-  in Browse lists them apart, under SYNCED, to open one again
-  (double-click, or *Open as tab*) or delete it everywhere. Where
-  a song was added from (its header) stays on the device it was added on.
+- **Playlists on Spotify.** A tab stays on the device it's on, unless
+  it's on Spotify: open one of your Spotify playlists as a tab (in *Your
+  Spotify*, *Open as tab* or double-click it), or choose *Put on Spotify*
+  in a tab's menu (on Android, hold the tab) to make it a private playlist
+  of yours. The tab and the playlist are then kept the same both ways:
+  songs, order and name, changed in Spotless or in Spotify. Only songs
+  from Spotify go in: adding others adds the Spotify ones and says how many
+  were left out. Such a tab has a cloud mark, grey while changes wait to be
+  sent; ones made offline go once you're back. A playlist you follow opens
+  read-only, with an outlined cloud: it plays, and *Duplicate* makes a tab
+  of your own to change. It opens on this device only, unless you choose
+  *Put on all my devices* (⇅ beside the cloud): then it opens by itself on
+  your other devices, at the same song (shown stopped; Q marks stay on each
+  device), until *Take off my other devices*. Closing a tab closes it on
+  that device only and leaves the playlist on Spotify. *Remove from
+  Spotify…* is the only way Spotless deletes a playlist: it asks first,
+  UNDO puts it back, and the tab stays, as a local one with the same
+  songs. *Unfollow* does the same for one you follow, without asking. A playlist deleted in Spotify leaves
+  its tab local the same way, on every device; Spotless only believes it
+  once Spotify itself answers that it was deleted, never because it can't
+  be found or read. Where a song was added from (its header) stays on the
+  device it was added on.
+
+  Playlists synced by Spotless 2.4 or earlier become playlists on Spotify
+  on all your devices by themselves, staying where they are: the old
+  *Spotless* folder is now an ordinary folder of yours. A device still on
+  an older version keeps them up to date but doesn't share where they're
+  up to, so update every device.
 - **Find in a playlist.** Ctrl+F (on Android, the find button beside
   CLEAR) narrows the songs shown to those with every word you type in
   their name, artist or album, whatever the case or accents, as you type;
@@ -119,7 +131,9 @@ Spotify only allows playback in other apps for Premium accounts.
 - **Your Spotify**: Browse's second tab (F4; SEARCH is F3) lists
   your Spotify playlists, yours (Liked Songs first) apart from the ones
   you follow, with a field to find one by name; the one chosen shows its
-  songs alongside, to add whole or song by song. On your own playlists
+  songs alongside, to add whole or song by song, or opens as a tab kept
+  the same as it (*Open as tab*, or double-click it; on Android, OPEN AS
+  TAB). On your own playlists
   and Liked Songs, select songs as in a tab and press Delete or REM to
   take them out on Spotify (from Liked Songs, that un-likes them); UNDO
   in the status bar, or Ctrl+Z, puts them back where they were. The
@@ -205,9 +219,11 @@ Spotless.
 
 ## Your data
 
-Your settings and playlists stay on your computer, except synced ones,
-which are kept on your Spotify too (a private playlist each, in a
-*Spotless* folder, with where it's up to in its description):
+Your settings and playlists stay on your computer, except tabs on
+Spotify, which are your Spotify playlists. Each tab on all your devices
+also has an empty private playlist in a *[spotless-sync]* folder on your
+Spotify, named by its playlist's ID, with where it's up to in its
+description: leave those be.
 
 | | Linux | Windows |
 |---|---|---|
@@ -222,5 +238,4 @@ Spotless is young. Linux is its main platform; the Windows build is new and
 has only been tested under Wine and on GitHub's build machines so far. The
 Android app is newer still, and has been tried on one phone.
 
-Not there on purpose: Spotify's own playlists, podcasts, and anything
-social. Maybe later: importing Spotify playlists.
+Not there on purpose: podcasts and anything social.

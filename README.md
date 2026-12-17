@@ -26,7 +26,7 @@ More in [Screenshots](docs/screenshots.md).
 | | Spotify's app | Spotless |
 |---|---|---|
 | Speed | Heavy; screens and lists take a moment to load | Light and quick: it starts in a moment and responds at once |
-| What plays | One queue, synced across your devices | Your own playlists, each kept on this device only or synced, the same on your computer and phone, and each playing on its own |
+| What plays | One queue, synced across your devices | Your own playlists, each kept on this device only or on Spotify, the same on your computer and phone, and each playing on its own |
 | Playing an album | Play replaces part of the queue; Add to queue puts it at the end | Add it to any playlist, or press Q to play songs next, without losing anything |
 | After a song plays | It's gone from the queue | It stays; the playlist just moves on, so you can go back |
 | Finding albums | Several screens, and the scroll position is lost | Search, then an artist's albums in date order, with songs opening inline |
@@ -36,12 +36,13 @@ More in [Screenshots](docs/screenshots.md).
 ## Features
 
 - **Playlists in tabs**, kept between sessions; playing a song doesn't use
-  it up. Each stays on this device, or is **synced**: the same songs, and
-  where it's up to, on your computer and phone.
+  it up. Each stays on this device, or is **on Spotify**: kept the same as
+  a Spotify playlist both ways, and, if you like, open on all your
+  devices at the same song.
 - **Browse**: search, then an artist's albums oldest first, songs opening
   inline; **+ ADD** puts a whole album in a playlist. Your Spotify
-  playlists and Liked Songs are there too, to copy from, tidy or delete,
-  and songs or a whole tab can be copied to Spotify playlists.
+  playlists and Liked Songs are there too, to open as tabs, copy from,
+  tidy or delete, and songs can be copied to Spotify playlists.
 - **Gapless playback** at 320 kbps, with Shuffle, Repeat and Play next.
 - **Made for the keyboard**: everything works without the mouse.
 - **Two looks**, Spotless Classic and Winamp Classic, in green, amber and
@@ -52,9 +53,9 @@ More in [Screenshots](docs/screenshots.md).
 
 The whole list, and why Spotless exists, is in [About](docs/about.md).
 
-It isn't for you if you rely on Spotify's own playlists, recommendations
-or podcasts, or if you don't have Premium: Spotless leaves those out, and
-Spotify only allows playback in other apps for Premium accounts.
+It isn't for you if you rely on Spotify's recommendations or podcasts,
+or if you don't have Premium: Spotless leaves those out, and Spotify only
+allows playback in other apps for Premium accounts.
 
 ## Install
 
