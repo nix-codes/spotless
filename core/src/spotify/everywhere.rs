@@ -27,11 +27,41 @@ pub struct MetaList {
     of: String,
 }
 
+/// The folder's metadata playlists sorted out.
+#[derive(Debug, Default)]
+struct Sorted {
+    /// The first of each real playlist in the account's list.
+    kept: Vec<MetaList>,
+    /// A second of the same real playlist: two devices put it on all
+    /// devices at once.
+    extra: Vec<MetaList>,
+    /// Of a real playlist not in the account's list: deleted, or
+    /// unfollowed, since the folder was last read; none of them opens.
+    unlisted: Vec<MetaList>,
+}
+
+/// Sorts out `metas` by `listed`, the URIs in the account's list.
+fn sort_out(metas: Vec<MetaList>, listed: &HashSet<String>) -> Sorted {
+    let mut seen = HashSet::new();
+    let mut sorted = Sorted::default();
+    for list in metas {
+        if !seen.insert(list.of.clone()) {
+            sorted.extra.push(list);
+        } else if listed.contains(&list.of) {
+            sorted.kept.push(list);
+        } else {
+            sorted.unlisted.push(list);
+        }
+    }
+    sorted
+}
+
 /// The folder as read, for the controller.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Metas {
     /// Its metadata playlists, by URI, each with the real playlist's URI,
-    /// in order; one per real playlist.
+    /// in order; one per real playlist, and only of real playlists in the
+    /// account's list.
     pub lists: Vec<(String, String)>,
     /// Of the metadata playlists asked about, those not in it that
     /// Spotify says don't exist.
@@ -69,25 +99,46 @@ fn lists_in(root: &SelectedListContent) -> Vec<MetaList> {
 }
 
 /// Reads the folder, deleting a second metadata playlist of the same real
-/// one (two devices put it on all devices at once), and tells which of
-/// `ticked` (metadata playlists here, by URI, each with its real
-/// playlist's), not in it, were deleted, and whether their real playlists
-/// went too.
+/// one (two devices put it on all devices at once) and one whose real
+/// playlist Spotify says was deleted (one such second, hidden from the
+/// folder's reads when the real one went), and tells which of `ticked`
+/// (metadata playlists here, by URI, each with its real playlist's), not
+/// in it, were deleted, and whether their real playlists went too.
 pub async fn read_folder(session: &Session, ticked: &[(String, String)]) -> Result<Metas> {
-    let mut seen = HashSet::new();
-    let (kept, extra): (Vec<MetaList>, Vec<MetaList>) = read(session)
-        .await?
-        .into_iter()
-        .partition(|list| seen.insert(list.of.clone()));
+    let root = synced::rootlist(session).await?;
+    let listed: HashSet<String> = (root.contents.items.iter())
+        .map(|item| item.uri().to_string())
+        .collect();
+    let Sorted {
+        kept,
+        extra,
+        unlisted,
+    } = sort_out(lists_in(&root), &listed);
     for list in extra {
-        if let Err(e) = delete(session, list).await {
-            log::warn!("unable to delete a second metadata playlist: {e:#}");
+        match delete(session, list).await {
+            // Another device deleted it first: the list read lags.
+            Err(e) if e.downcast_ref::<playlists::NotListed>().is_some() => {}
+            Err(e) => log::warn!("unable to delete a second metadata playlist: {e:#}"),
+            Ok(()) => {}
+        }
+    }
+    // Unfollowed, or not in the list yet, it stays: only Spotify's word
+    // that the real one was deleted makes it one left behind.
+    for list in unlisted {
+        match synced::is_deleted(session, &list.of).await {
+            Ok(true) => match delete(session, list).await {
+                // Another device deleted it first: the list read lags.
+                Err(e) if e.downcast_ref::<playlists::NotListed>().is_some() => {}
+                Err(e) => log::warn!("unable to delete a metadata playlist left behind: {e:#}"),
+                Ok(()) => {}
+            },
+            Ok(false) => {}
+            Err(e) => log::warn!("unable to tell whether {} was deleted: {e:#}", list.of),
         }
     }
     let lists: Vec<(String, String)> = kept.into_iter().map(|list| (list.uri, list.of)).collect();
     let mut deleted = Vec::new();
     let mut gone = Vec::new();
-    let mut listed: Option<HashSet<String>> = None;
     for (uri, real) in ticked {
         if lists.iter().any(|(listed, _)| listed == uri) {
             continue;
@@ -102,12 +153,7 @@ pub async fn read_folder(session: &Session, ticked: &[(String, String)]) -> Resu
         }
         // Taken off all devices, or its real playlist deleted or
         // unfollowed: the tab closes for the one, stays local for the other.
-        if listed.is_none() {
-            let root = synced::rootlist(session).await?;
-            listed = Some(root.contents.items.iter().map(|item| item.uri().to_string()).collect());
-        }
-        let in_list = listed.as_ref().is_some_and(|listed| listed.contains(real));
-        let real_gone = !in_list || synced::is_deleted(session, real).await.unwrap_or(false);
+        let real_gone = !listed.contains(real) || synced::is_deleted(session, real).await.unwrap_or(false);
         if real_gone {
             gone.push(uri.clone());
         }
@@ -244,6 +290,27 @@ mod tests {
             uris,
             ["m1", "m2", "m3", "m4"].map(|m| format!("spotify:playlist:{m}"))
         );
+    }
+
+    #[test]
+    fn a_second_and_one_whose_playlist_left_the_list_are_not_kept() {
+        let meta = |uri: &str, of: &str| MetaList {
+            uri: format!("spotify:playlist:{uri}"),
+            of: format!("spotify:playlist:{of}"),
+        };
+        let listed: HashSet<String> = ["a", "b"]
+            .map(|of| format!("spotify:playlist:{of}"))
+            .into();
+        let sorted = sort_out(
+            vec![meta("m1", "a"), meta("m2", "gone"), meta("m3", "a"), meta("m4", "b")],
+            &listed,
+        );
+        let uris = |lists: &[MetaList]| -> Vec<String> {
+            lists.iter().map(|list| list.uri.replace("spotify:playlist:", "")).collect()
+        };
+        assert_eq!(uris(&sorted.kept), ["m1", "m4"]);
+        assert_eq!(uris(&sorted.extra), ["m3"]);
+        assert_eq!(uris(&sorted.unlisted), ["m2"]);
     }
 
     #[test]

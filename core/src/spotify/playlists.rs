@@ -182,6 +182,12 @@ pub async fn put_back(session: &Session, playlist: &str, rows: &Rows) -> Result<
     post(session, playlist, revision, ops).await.map(|_| ())
 }
 
+/// The playlist to take out of the account's list isn't in it: taken out
+/// already, as by another device.
+#[derive(Debug, thiserror::Error)]
+#[error("the playlist isn't in your list any more")]
+pub(crate) struct NotListed;
+
 /// Takes a playlist out of the account's list, as Spotify's own Delete
 /// (of its own playlists) and Unfollow (of others') do. Answers where it
 /// was in the list, folders counted, and how it was listed, to put it
@@ -201,7 +207,7 @@ pub async fn unlist(session: &Session, playlist: &str) -> Result<(usize, Vec<u8>
         }
         from += items.len();
         if items.is_empty() || from >= root.length().max(0) as usize {
-            anyhow::bail!("the playlist isn't in your list any more");
+            return Err(NotListed.into());
         }
     };
     let ops = vec![Op {
