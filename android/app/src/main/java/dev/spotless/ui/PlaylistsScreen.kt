@@ -565,7 +565,7 @@ private fun Tabs(core: Core, naming: NameEdit?, target: TabTarget?, edit: (ULong
                         }
                         BasicText(tab.name, style = body(14.sp, color))
                     }
-                    // A synced one's mark, lit while it's the same as elsewhere.
+                    // One on Spotify's mark, lit while it's the same as there.
                     tab.sync?.let { sync ->
                         val color = when (sync) {
                             TabSync.UpToDate -> if (on) Classic.lcd else Classic.chrome
@@ -573,7 +573,7 @@ private fun Tabs(core: Core, naming: NameEdit?, target: TabTarget?, edit: (ULong
                             is TabSync.Failed -> Classic.warning
                         }
                         Spacer(Modifier.width(6.dp))
-                        Box(Modifier.size(14.dp).drawBehind { glyph(Glyph.Sync, color) })
+                        Box(Modifier.size(14.dp).drawBehind { glyph(Glyph.Cloud, color) })
                     }
                 }
             }
@@ -733,8 +733,9 @@ private fun NameField(core: Core, naming: NameEdit) {
 }
 
 /**
- * A held tab's syncing, exporting and closing or deleting, and ? for what
- * they do. Its name is typed in the tab.
+ * A held tab's exporting, duplicating, sorting, and closing, deleting or
+ * removing from Spotify, and ? for what they do. Its name is typed in the
+ * tab.
  */
 @Composable
 private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit) {
@@ -747,13 +748,12 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
     }
     val tab = tabs[at]
     if (tab.spotify || naming == null) return SpotifyTabEditor(core, id, at, done)
-    // Deleting asks once more, on the same button.
+    // Deleting, and removing from Spotify, ask once more on the same button.
     var deleting by remember(id) { mutableStateOf(false) }
+    var removing by remember(id) { mutableStateOf(false) }
     var saving by remember(id) { mutableStateOf(false) }
     var help by remember(id) { mutableStateOf(false) }
     var sorting by remember(id) { mutableStateOf(false) }
-    // Stopping sync asks first, under the buttons: it takes the playlist
-    // off the other devices.
     val focus = LocalFocusManager.current
     // The name typed is kept before whatever is tapped next.
     val keep = {
@@ -794,6 +794,12 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
                 keep()
                 saving = true
             }, Modifier.weight(1f), enabled = tab.songs > 0u)
+            // A new local tab with its songs, "Name (copy)".
+            TextButton("DUPLICATE", {
+                keep()
+                core.apply(Action.DuplicatePlaylist(id))
+                done()
+            }, Modifier.width(112.dp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton("SORT…", {
@@ -808,7 +814,7 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             }, Modifier.width(112.dp), on = headers)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!deleting) {
+            if (!deleting && !removing) {
                 TextButton("?", {
                     keep()
                     help = true
@@ -819,6 +825,17 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             // in Browse opens it again or deletes it. The last one leaves
             // an empty Default.
             if (onSpotify) {
+                // Deletes its playlist on Spotify; the tab stays, local, with
+                // UNDO beside the message saying so.
+                TextButton(if (removing) "REMOVE FROM SPOTIFY?" else "REMOVE FROM SPOTIFY", {
+                    keep()
+                    if (removing) {
+                        core.apply(Action.RemoveTabFromSpotify(id))
+                        done()
+                    } else {
+                        removing = true
+                    }
+                }, enabled = signedIn, lit = removing)
                 TextButton("CLOSE TAB", {
                     keep()
                     core.apply(Action.ClosePlaylist(id))
@@ -886,7 +903,7 @@ private fun TabHelp(ok: () -> Unit) {
     @Composable
     fun Line(what: @Composable () -> Unit, does: String) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.width(72.dp)) { what() }
+            Box(Modifier.width(84.dp)) { what() }
             BasicText(does, Modifier.weight(1f), body(13.sp, Classic.chrome, FontWeight.Normal))
         }
     }
@@ -896,9 +913,11 @@ private fun TabHelp(ok: () -> Unit) {
     fun Mark(glyph: Glyph) = Box(Modifier.size(16.dp).drawBehind { glyph(glyph, Classic.lcd) })
     Line({ Word("NAME") }, "Tap the name in the tab to rename it.")
     Line({ Word("EXPORT…") }, "Makes a new playlist on Spotify with its songs, once. Changing the tab later doesn't change it.")
+    Line({ Word("DUPLICATE") }, "Copies it into a new tab here: its songs, not its tie to Spotify.")
     Line({ Word("SORT…") }, "Sorts or shuffles its songs, once. UNDO, beside the song count, puts them back until the playlist next changes.")
     Line({ Word("HEADERS") }, "Its songs under headers: where they were added from, or the artist or album of the last sort. Lit while on.")
     Line({ Mark(Glyph.Trash) }, "Deletes the playlist. One on Spotify has CLOSE TAB instead: it stays there, and Browse's YOUR SPOTIFY opens it again.")
+    Line({ Mark(Glyph.Cloud) }, "On a tab: it's a playlist of yours on Spotify, kept the same both ways. REMOVE FROM SPOTIFY deletes it there; the tab stays, only here.")
     Line({ Word("MOVE") }, "Hold a tab and slide it.")
     Line({ Word("CLOSE") }, "Swipe this panel up, or go back.")
     Row {
@@ -1001,6 +1020,12 @@ private fun Summary(core: Core, queue: SpotifyView?, selected: List<ULong>, send
         // FIND, beside CLEAR (or UNDO in its place).
         if (queue == null && list != null && list.songs.isNotEmpty() && !clearing) {
             GlyphButton(Glyph.Find, "Find in this playlist", { core.find("") }, Modifier.height(32.dp).width(44.dp))
+        }
+        // A playlist just removed from Spotify: UNDO puts it back, while that's the latest news.
+        val undo = core.browse.yourSpotify.undo
+        if (queue == null && !clearing && undo != null && message?.text == undo && stopping == null) {
+            TextButton("UNDO", { core.apply(Action.UndoSpotifyRemoval) }, Modifier.height(32.dp))
+            return@Row
         }
         // After a sort or shuffle, UNDO takes that playlist's CLEAR's place until it changes.
         if (queue == null && list != null && core.tabs.reorderUndone == list.id && !clearing) {

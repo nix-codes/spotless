@@ -445,6 +445,11 @@ pub enum Action {
     ClosePlaylist {
         playlist: u64,
     },
+    /// Copies a playlist into a new tab, "Name (copy)": its songs, not
+    /// its tie to Spotify.
+    DuplicatePlaylist {
+        playlist: u64,
+    },
     RenamePlaylist {
         playlist: u64,
         name: String,
@@ -530,6 +535,11 @@ pub enum Action {
     OpenAsTab {
         uri: String,
         name: String,
+    },
+    /// Deletes a tab's playlist on Spotify: the tab stays, local, and
+    /// UndoSpotifyRemoval ties it again.
+    RemoveTabFromSpotify {
+        playlist: u64,
     },
     /// Copies songs to a Spotify playlist of the account's own, or to a
     /// new one, once: it isn't kept in step with the songs' tab after.
@@ -704,6 +714,9 @@ impl From<Action> for spotless_core::action::Action {
             Action::ClosePlaylist { playlist } => {
                 PlaylistsAction::ClosePlaylist(PlaylistId(playlist)).into()
             }
+            Action::DuplicatePlaylist { playlist } => {
+                PlaylistsAction::DuplicatePlaylist(PlaylistId(playlist)).into()
+            }
             Action::RenamePlaylist { playlist, name } => {
                 PlaylistsAction::RenamePlaylist(PlaylistId(playlist), name).into()
             }
@@ -741,6 +754,9 @@ impl From<Action> for spotless_core::action::Action {
             }
             Action::UndoSpotifyRemoval => SpotifyListsAction::UndoSpotifyRemoval.into(),
             Action::OpenAsTab { uri, name } => SyncAction::OpenAsTab(uri, name).into(),
+            Action::RemoveTabFromSpotify { playlist } => {
+                SyncAction::RemoveFromSpotify(PlaylistId(playlist)).into()
+            }
             Action::CopyToSpotify { target, tracks } => SpotifyListsAction::CopyToSpotify(
                 target.into(),
                 tracks.into_iter().map(Into::into).collect(),
@@ -869,16 +885,13 @@ mod tests {
                 | PlaylistsAction::Reorder(..)
                 | PlaylistsAction::UndoReorder
                 | PlaylistsAction::SetHeaders(..)
-                | PlaylistsAction::NewNamedPlaylist(..) => true,
-                // Not in the app yet.
-                PlaylistsAction::DuplicatePlaylist(..) => false,
+                | PlaylistsAction::NewNamedPlaylist(..)
+                | PlaylistsAction::DuplicatePlaylist(..) => true,
             },
             Core::Sync(action) => match action {
-                SyncAction::OpenAsTab(..) => true,
+                SyncAction::OpenAsTab(..) | SyncAction::RemoveFromSpotify(..) => true,
                 // Not in the app yet.
-                SyncAction::RemoveFromSpotify(..)
-                | SyncAction::SetEverywhere(..)
-                | SyncAction::PutOnSpotify(..) => false,
+                SyncAction::SetEverywhere(..) | SyncAction::PutOnSpotify(..) => false,
             },
             Core::View(action) => match action {
                 ViewAction::ToggleEqualiser
@@ -1051,6 +1064,7 @@ mod tests {
                 tracks: vec![track()],
             },
             Action::ClosePlaylist { playlist: 1 },
+            Action::DuplicatePlaylist { playlist: 1 },
             Action::RenamePlaylist {
                 playlist: 1,
                 name: "x".into(),
@@ -1103,6 +1117,7 @@ mod tests {
                 uri: "x".into(),
                 name: "x".into(),
             },
+            Action::RemoveTabFromSpotify { playlist: 1 },
             Action::CopyToSpotify {
                 target: SpotifyTarget::New {
                     name: "x".into(),
