@@ -96,6 +96,7 @@ import dev.spotless.core.SpotifyRow
 import dev.spotless.core.SpotifyView
 import dev.spotless.core.Tab
 import dev.spotless.core.TabSync
+import dev.spotless.core.Everywhere
 import dev.spotless.core.Track
 import dev.spotless.core.Session
 import kotlin.math.abs
@@ -153,8 +154,9 @@ fun PlaylistsScreen(core: Core, openSettings: () -> Unit) {
         sending = null
         toSpotify = false
     }
-    // COPY's or MOVE's choice of tab, made on the tabs themselves.
-    val movable = selecting && (queue == null || movable(queue, selected))
+    // COPY's or MOVE's choice of tab, made on the tabs themselves. Someone
+    // else's playlist's songs are copied, never moved out.
+    val movable = selecting && (queue == null || movable(queue, selected)) && !readOnly(core)
     val targeting = sending?.takeIf { selecting && !toSpotify && (it == Send.COPY || movable) }
     // Back ends a selection first, then closes the find.
     BackHandler(enabled = core.finding != null && !selecting) { core.find(null) }
@@ -167,7 +169,7 @@ fun PlaylistsScreen(core: Core, openSettings: () -> Unit) {
             val tracks = selectedTracks(core, queue, selected)
             if (toSpotify) {
                 val name = core.tabs.tabs.firstOrNull { it.id == core.tabs.viewed }?.name.orEmpty()
-                SpotifyPicker(core, tracks, name, saving = false, close = { toSpotify = false }, done = done)
+                SpotifyPicker(core, tracks, name, close = { toSpotify = false }, done = done)
             } else {
                 targeting?.let { SendBar(core, it, selected, tracks, { toSpotify = true }, done) }
             }
@@ -181,7 +183,7 @@ fun PlaylistsScreen(core: Core, openSettings: () -> Unit) {
         val target = targeting?.let { send ->
             val tracks = selectedTracks(core, queue, selected)
             val from = core.tabs.viewed
-            TabTarget(send, { tab -> tab.id != from && (!tab.spotify || core.spotify?.takesSongs == true) }) { id ->
+            TabTarget(send, { tab -> tab.id != from && !tab.readOnly && (!tab.spotify || core.spotify?.takesSongs == true) }) { id ->
                 core.apply(if (send == Send.COPY) Action.CopyTo(id, tracks) else Action.MoveTo(from, id, selected))
                 done()
             }
@@ -253,6 +255,9 @@ private fun TopBar(core: Core, openSettings: () -> Unit) {
     }
 }
 
+/** The tab viewed is someone else's playlist: its songs can't change. */
+private fun readOnly(core: Core) = core.tabs.tabs.any { it.id == core.tabs.viewed && it.readOnly }
+
 /** The Spotify tab's queue, when that is the tab viewed. */
 private fun viewedQueue(core: Core): SpotifyView? =
     core.spotify?.takeIf { core.tabs.tabs.any { it.id == core.tabs.viewed && it.spotify } }
@@ -294,7 +299,7 @@ private fun SelectBar(
     val count = if (queue != null) queueSongs(queue).size else core.playlist?.songs?.size ?: return
     // Of the queue, only songs to come can go, and only while Spotless has it.
     val removable = if (queue == null) {
-        selected
+        selected.takeUnless { readOnly(core) }.orEmpty()
     } else if (queue.heldHere) {
         queueSongs(queue).filter { it.entry in selected && it.played == Played.NEXT }.map { it.entry }
     } else {
@@ -555,7 +560,8 @@ private fun Tabs(core: Core, naming: NameEdit?, target: TabTarget?, edit: (ULong
                         if (core.player.status == Status.PLAYING) DancingBars() else PlayMark()
                         Spacer(Modifier.width(6.dp))
                     }
-                    if (naming?.id == tab.id) {
+                    // Someone else's playlist keeps its name.
+                    if (naming?.id == tab.id && !tab.readOnly) {
                         NameField(core, naming)
                     } else {
                         val color = when (takes) {
@@ -573,7 +579,13 @@ private fun Tabs(core: Core, naming: NameEdit?, target: TabTarget?, edit: (ULong
                             is TabSync.Failed -> Classic.warning
                         }
                         Spacer(Modifier.width(6.dp))
-                        Box(Modifier.size(14.dp).drawBehind { glyph(Glyph.Cloud, color) })
+                        Box(Modifier.size(14.dp).drawBehind { glyph(if (tab.readOnly) Glyph.CloudOutline else Glyph.Cloud, color) })
+                        // ⇅ on all the account's devices, dim while that's being done.
+                        tab.everywhere?.let { everywhere ->
+                            Spacer(Modifier.width(3.dp))
+                            val dim = everywhere == Everywhere.MAKING
+                            Box(Modifier.size(14.dp).drawBehind { glyph(Glyph.Sync, if (dim) Classic.label else color) })
+                        }
                     }
                 }
             }
@@ -733,9 +745,9 @@ private fun NameField(core: Core, naming: NameEdit) {
 }
 
 /**
- * A held tab's exporting, duplicating, sorting, and closing, deleting or
- * removing from Spotify, and ? for what they do. Its name is typed in the
- * tab.
+ * A held tab's putting on Spotify or on all devices, duplicating, sorting,
+ * and closing, deleting, removing from Spotify or unfollowing, and ? for
+ * what they do. Its name is typed in the tab.
  */
 @Composable
 private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit) {
@@ -751,7 +763,6 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
     // Deleting, and removing from Spotify, ask once more on the same button.
     var deleting by remember(id) { mutableStateOf(false) }
     var removing by remember(id) { mutableStateOf(false) }
-    var saving by remember(id) { mutableStateOf(false) }
     var help by remember(id) { mutableStateOf(false) }
     var sorting by remember(id) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -762,9 +773,6 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
     }
     // Closed some other way, or another tab held: still kept.
     DisposableEffect(id) { onDispose { keep() } }
-    if (saving) {
-        return SpotifyPicker(core, core.tracks(id), tab.name, saving = true, close = { saving = false }, done = done)
-    }
     val onSpotify = tab.sync != null
     val signedIn = core.session is Session.Ready
     Column(
@@ -789,11 +797,23 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Its songs, copied once to a new playlist on Spotify.
-            TextButton("EXPORT TO SPOTIFY…", {
-                keep()
-                saving = true
-            }, Modifier.weight(1f), enabled = tab.songs > 0u)
+            if (onSpotify) {
+                // What a tap does; ⇅ on the tab says how it stands. Taking
+                // it off loses nothing: no second ask.
+                val on = tab.everywhere != null
+                TextButton(if (on) "TAKE OFF MY OTHER DEVICES" else "PUT ON ALL MY DEVICES", {
+                    keep()
+                    core.apply(Action.SetEverywhere(id, !on))
+                    done()
+                }, Modifier.weight(1f), enabled = signedIn && tab.made)
+            } else {
+                // A new playlist of the account's, kept the same as the tab.
+                TextButton("PUT ON SPOTIFY", {
+                    keep()
+                    core.apply(Action.PutOnSpotify(id))
+                    done()
+                }, Modifier.weight(1f), enabled = signedIn && tab.notFromSpotify == 0u)
+            }
             // A new local tab with its songs, "Name (copy)".
             TextButton("DUPLICATE", {
                 keep()
@@ -805,7 +825,7 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             TextButton("SORT…", {
                 keep()
                 sorting = true
-            }, Modifier.weight(1f), enabled = tab.songs > 1u)
+            }, Modifier.weight(1f), enabled = tab.songs > 1u && !tab.readOnly)
             // Lit while on, as the desktop's.
             val headers = core.playlist?.takeIf { it.id == id }?.headersOn ?: true
             TextButton("HEADERS", {
@@ -824,7 +844,20 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             // One on Spotify closes only: it stays there, and YOUR SPOTIFY
             // in Browse opens it again or deletes it. The last one leaves
             // an empty Default.
-            if (onSpotify) {
+            if (tab.readOnly) {
+                // Out of the account's playlists, at once: the tab stays,
+                // local, with UNDO beside the message saying so.
+                TextButton("UNFOLLOW", {
+                    keep()
+                    core.apply(Action.RemoveTabFromSpotify(id))
+                    done()
+                }, enabled = signedIn && tab.made)
+                TextButton("CLOSE TAB", {
+                    keep()
+                    core.apply(Action.ClosePlaylist(id))
+                    done()
+                })
+            } else if (onSpotify) {
                 // Deletes its playlist on Spotify; the tab stays, local, with
                 // UNDO beside the message saying so.
                 TextButton(if (removing) "REMOVE FROM SPOTIFY?" else "REMOVE FROM SPOTIFY", {
@@ -835,7 +868,7 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
                     } else {
                         removing = true
                     }
-                }, enabled = signedIn, lit = removing)
+                }, enabled = signedIn && tab.made, lit = removing)
                 TextButton("CLOSE TAB", {
                     keep()
                     core.apply(Action.ClosePlaylist(id))
@@ -859,11 +892,18 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
                 }
             }
         }
-        // Only what needs a look: changes not yet sent, or refused.
+        // Only what needs a look: changes not yet sent or refused, why it
+        // can't be changed or put on Spotify.
+        val others = tab.notFromSpotify.toInt()
         when (val sync = tab.sync) {
             TabSync.Waiting -> "Changes wait to be sent."
             is TabSync.Failed -> "Spotify refused a change: ${sync.reason}"
-            else -> null
+            else -> when {
+                tab.readOnly -> "Someone else's playlist: DUPLICATE it to change it."
+                !onSpotify && !signedIn -> "Sign in to put it on Spotify."
+                !onSpotify && others > 0 -> "It has ${songs(others)} not from Spotify: Spotify takes only its own."
+                else -> null
+            }
         }?.let {
             BasicText(it, style = body(13.sp, if (tab.sync is TabSync.Failed) Classic.warning else Classic.label, FontWeight.Normal))
         }
@@ -912,12 +952,15 @@ private fun TabHelp(ok: () -> Unit) {
     @Composable
     fun Mark(glyph: Glyph) = Box(Modifier.size(16.dp).drawBehind { glyph(glyph, Classic.lcd) })
     Line({ Word("NAME") }, "Tap the name in the tab to rename it.")
-    Line({ Word("EXPORT…") }, "Makes a new playlist on Spotify with its songs, once. Changing the tab later doesn't change it.")
+    Line({ Word("PUT ON SPOTIFY") }, "Makes it a new playlist of yours on Spotify, kept the same as this tab both ways. Only for a tab of Spotify's songs.")
+    Line({ Word("ALL MY DEVICES") }, "On a tab on Spotify: it opens by itself on your other devices, at the same song. TAKE OFF closes it there; it stays on Spotify.")
     Line({ Word("DUPLICATE") }, "Copies it into a new tab here: its songs, not its tie to Spotify.")
     Line({ Word("SORT…") }, "Sorts or shuffles its songs, once. UNDO, beside the song count, puts them back until the playlist next changes.")
     Line({ Word("HEADERS") }, "Its songs under headers: where they were added from, or the artist or album of the last sort. Lit while on.")
     Line({ Mark(Glyph.Trash) }, "Deletes the playlist. One on Spotify has CLOSE TAB instead: it stays there, and Browse's YOUR SPOTIFY opens it again.")
     Line({ Mark(Glyph.Cloud) }, "On a tab: it's a playlist of yours on Spotify, kept the same both ways. REMOVE FROM SPOTIFY deletes it there; the tab stays, only here.")
+    Line({ Mark(Glyph.CloudOutline) }, "Someone else's playlist, followed: it plays and stays the same as theirs, but can't be changed. DUPLICATE it to change it; UNFOLLOW leaves the tab, only here.")
+    Line({ Mark(Glyph.Sync) }, "Beside the cloud: on all your devices.")
     Line({ Word("MOVE") }, "Hold a tab and slide it.")
     Line({ Word("CLOSE") }, "Swipe this panel up, or go back.")
     Row {
@@ -1229,8 +1272,9 @@ private fun Songs(core: Core, selected: List<ULong>, select: (Set<ULong>) -> Uni
                                 select((selected + song.entry).toSet())
                             }
                         },
-                        // Narrowed, where a song would land among those hidden can't be seen.
-                        handle = if (narrowed) null else Modifier.pointerInput(song.entry, index, selected, starts, songs.size) {
+                        // Narrowed, where a song would land among those hidden can't be
+                        // seen; someone else's playlist keeps its order.
+                        handle = if (narrowed || readOnly(core)) null else Modifier.pointerInput(song.entry, index, selected, starts, songs.size) {
                             detectDragGestures(
                                 onDragStart = { drag = Drag(song.entry, index) },
                                 onDrag = { change, amount ->

@@ -23,9 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -194,9 +196,12 @@ fun TextButton(
     ChromeButton(onClick, modifier, on, enabled) { BasicText(text, style = label(color = color)) }
 }
 
-/** The transport's and the bars' glyphs, drawn in [color] on a 24-unit square. */
-/** Heart is a song loved on ListenBrainz; Unloved, its outline, one that isn't. */
-enum class Glyph { Previous, Play, Pause, Stop, Next, Search, Menu, Close, Back, Open, Closed, Check, Trash, Clear, Repeat, Shuffle, Lock, Share, Sync, Cloud, Heart, Unloved, Code, Find }
+/**
+ * The transport's and the bars' glyphs, drawn in [color] on a 24-unit square.
+ * Heart is a song loved on ListenBrainz; Unloved, its outline, one that isn't.
+ * Cloud is a tab on Spotify of the account's own; CloudOutline, someone else's.
+ */
+enum class Glyph { Previous, Play, Pause, Stop, Next, Search, Menu, Close, Back, Open, Closed, Check, Trash, Clear, Repeat, Shuffle, Lock, Share, Sync, Cloud, CloudOutline, Heart, Unloved, Code, Find }
 
 @Composable
 fun GlyphButton(
@@ -300,13 +305,18 @@ fun DrawScope.glyph(glyph: Glyph, color: Color) {
             drawLine(color, Offset(16f * u, 4f * u), Offset(16f * u, 19f * u), 1.8f * u)
             drawPath(arm(12f to 15f, 16f to 19.5f, 20f to 15f), color, style = line)
         }
-        Glyph.Cloud -> {
-            // A tab on Spotify's mark, as the desktop's: three puffs on a flat base.
+        Glyph.Cloud, Glyph.CloudOutline -> {
+            // A tab on Spotify's mark, as the desktop's: three puffs on a flat
+            // base; only its edge for someone else's.
             val (cx, cy, k) = Triple(11.9f, 13.3f, 1.6f)
-            for ((x, y, r) in listOf(Triple(-2.6f, 0.6f, 2.4f), Triple(0.4f, -1.4f, 3.2f), Triple(3.1f, 0.9f, 2.1f))) {
-                drawCircle(color, r * k * u, Offset((cx + x * k) * u, (cy + y * k) * u))
+            val cloud = Path().apply {
+                addRect(Rect(Offset((cx - 2.6f * k) * u, (cy + 0.6f * k) * u), Size(5.7f * k * u, 2.4f * k * u)))
             }
-            drawRect(color, Offset((cx - 2.6f * k) * u, (cy + 0.6f * k) * u), Size(5.7f * k * u, 2.4f * k * u))
+            for ((x, y, r) in listOf(Triple(-2.6f, 0.6f, 2.4f), Triple(0.4f, -1.4f, 3.2f), Triple(3.1f, 0.9f, 2.1f))) {
+                val puff = Path().apply { addOval(Rect(Offset((cx + x * k) * u, (cy + y * k) * u), r * k * u)) }
+                cloud.op(cloud, puff, PathOperation.Union)
+            }
+            if (glyph == Glyph.Cloud) drawPath(cloud, color) else drawPath(cloud, color, style = Stroke(1.8f * u))
         }
         Glyph.Code -> {
             // A Spotify Code in small: a dot, then bars of a few heights.

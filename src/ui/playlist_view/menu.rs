@@ -166,7 +166,6 @@ pub(super) fn send(
         Choice::CopyToSpotify => actions.push(Desktop::PickSpotifyPlaylist {
             tracks: tracks(),
             name: list.name.clone(),
-            new: false,
         }),
         Choice::Move(Some(to)) => {
             actions.push(PlaylistsAction::MoveTo(list.id, to, rows.clone()));

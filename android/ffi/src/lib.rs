@@ -541,6 +541,17 @@ pub enum Action {
     RemoveTabFromSpotify {
         playlist: u64,
     },
+    /// Makes a local tab a new playlist of the account's on Spotify,
+    /// kept the same as it both ways. Only Spotify's songs go.
+    PutOnSpotify {
+        playlist: u64,
+    },
+    /// Puts a tab on Spotify on all the account's devices, or takes it
+    /// off the others.
+    SetEverywhere {
+        playlist: u64,
+        on: bool,
+    },
     /// Copies songs to a Spotify playlist of the account's own, or to a
     /// new one, once: it isn't kept in step with the songs' tab after.
     CopyToSpotify {
@@ -757,6 +768,12 @@ impl From<Action> for spotless_core::action::Action {
             Action::RemoveTabFromSpotify { playlist } => {
                 SyncAction::RemoveFromSpotify(PlaylistId(playlist)).into()
             }
+            Action::PutOnSpotify { playlist } => {
+                SyncAction::PutOnSpotify(PlaylistId(playlist)).into()
+            }
+            Action::SetEverywhere { playlist, on } => {
+                SyncAction::SetEverywhere(PlaylistId(playlist), on).into()
+            }
             Action::CopyToSpotify { target, tracks } => SpotifyListsAction::CopyToSpotify(
                 target.into(),
                 tracks.into_iter().map(Into::into).collect(),
@@ -889,9 +906,10 @@ mod tests {
                 | PlaylistsAction::DuplicatePlaylist(..) => true,
             },
             Core::Sync(action) => match action {
-                SyncAction::OpenAsTab(..) | SyncAction::RemoveFromSpotify(..) => true,
-                // Not in the app yet.
-                SyncAction::SetEverywhere(..) | SyncAction::PutOnSpotify(..) => false,
+                SyncAction::OpenAsTab(..)
+                | SyncAction::RemoveFromSpotify(..)
+                | SyncAction::SetEverywhere(..)
+                | SyncAction::PutOnSpotify(..) => true,
             },
             Core::View(action) => match action {
                 ViewAction::ToggleEqualiser
@@ -1118,6 +1136,11 @@ mod tests {
                 name: "x".into(),
             },
             Action::RemoveTabFromSpotify { playlist: 1 },
+            Action::PutOnSpotify { playlist: 1 },
+            Action::SetEverywhere {
+                playlist: 1,
+                on: true,
+            },
             Action::CopyToSpotify {
                 target: SpotifyTarget::New {
                     name: "x".into(),

@@ -43,13 +43,12 @@ import dev.spotless.core.Track
 /**
  * Where songs copied to Spotify go: one of the account's own playlists,
  * found by typing part of its name, or a new one, named by what's typed
- * ([name], the songs' tab's, when nothing is), private or public. With
- * [saving], only a new one: a whole tab saved to Spotify. A copy is made once; the tab isn't
- * kept in step with it after.
+ * ([name], the songs' tab's, when nothing is), private or public. A copy
+ * is made once; the tab isn't kept in step with it after.
  */
 @Composable
-fun SpotifyPicker(core: Core, tracks: List<Track>, name: String, saving: Boolean, close: () -> Unit, done: () -> Unit) {
-    var text by remember { mutableStateOf(if (saving) name else "") }
+fun SpotifyPicker(core: Core, tracks: List<Track>, name: String, close: () -> Unit, done: () -> Unit) {
+    var text by remember { mutableStateOf("") }
     var private by remember { mutableStateOf(true) }
     val focus = LocalFocusManager.current
     val copy = { target: SpotifyTarget ->
@@ -59,14 +58,14 @@ fun SpotifyPicker(core: Core, tracks: List<Track>, name: String, saving: Boolean
     }
     val new = text.trim().ifEmpty { name }
     // The playlists as they are now: one made on another device shows.
-    LaunchedEffect(saving) { if (!saving) core.apply(Action.ReadSpotifyPlaylists) }
+    LaunchedEffect(Unit) { core.apply(Action.ReadSpotifyPlaylists) }
     Column(
         Modifier.fillMaxWidth().padding(8.dp).background(Classic.frame).bevel().padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicText(
-                if (saving) "EXPORT TO A NEW SPOTIFY PLAYLIST" else "COPY ${songs(tracks.size)} TO SPOTIFY",
+                "COPY ${songs(tracks.size)} TO SPOTIFY",
                 Modifier.weight(1f),
                 label(12.sp, Classic.label, 0.06.em),
             )
@@ -84,31 +83,29 @@ fun SpotifyPicker(core: Core, tracks: List<Track>, name: String, saving: Boolean
                     .height(44.dp)
                     .lcd()
                     .padding(horizontal = 12.dp, vertical = 12.dp)
-                    .semantics { contentDescription = if (saving) "New playlist's name" else "Find a playlist, or name a new one" },
+                    .semantics { contentDescription = "Find a playlist, or name a new one" },
                 textStyle = body(16.sp, Classic.lcd),
                 singleLine = true,
                 cursorBrush = SolidColor(Classic.lcd),
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = if (saving) ImeAction.Done else ImeAction.Search,
+                    imeAction = ImeAction.Search,
                 ),
                 keyboardActions = KeyboardActions(
-                    onDone = { if (new.isNotBlank()) copy(SpotifyTarget.New(new, private)) },
                     onSearch = { focus.clearFocus() },
                 ),
                 decorationBox = { field ->
-                    if (text.isEmpty()) BasicText(if (saving) "Name" else "Find, or name a new one", style = body(16.sp, Classic.dim))
+                    if (text.isEmpty()) BasicText("Find, or name a new one", style = body(16.sp, Classic.dim))
                     field()
                 },
             )
-            if (saving) TextButton("SAVE", { copy(SpotifyTarget.New(new, private)) }, Modifier.height(44.dp), enabled = new.isNotBlank())
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicText(if (saving) "IT'S" else "A NEW ONE IS", Modifier.weight(1f), label(12.sp, Classic.label, 0.06.em))
+            BasicText("A NEW ONE IS", Modifier.weight(1f), label(12.sp, Classic.label, 0.06.em))
             TextButton("PRIVATE", { private = true }, Modifier.height(40.dp), on = private)
             TextButton("PUBLIC", { private = false }, Modifier.height(40.dp), on = !private)
         }
-        if (!saving) Choices(core, text.trim(), new, private, copy)
+        Choices(core, text.trim(), new, private, copy)
     }
 }
 

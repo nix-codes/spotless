@@ -275,8 +275,8 @@ private fun PlaylistSongs(core: Core, playlist: SpotifyPlaylist, songs: AlbumSon
 }
 
 /**
- * The playlist's name and whose it is, OPEN AS TAB for one of the
- * account's own, ADD for all its songs, and DELETE or UNFOLLOW.
+ * The playlist's name and whose it is, OPEN AS TAB (or SHOW TAB) for
+ * all but Liked Songs, ADD for all its songs, and DELETE or UNFOLLOW.
  */
 @Composable
 private fun PlaylistBar(core: Core, playlist: SpotifyPlaylist) {
@@ -289,8 +289,9 @@ private fun PlaylistBar(core: Core, playlist: SpotifyPlaylist) {
             Line(playlist.name, body(17.sp, Classic.current, FontWeight.Bold))
             Line(about(playlist, yours = true), body(13.sp, Classic.label, FontWeight.Normal))
         }
-        // One of the account's own opens as a tab, or shows the one it has.
-        if (playlist.open || (mine(playlist) && !playlist.liked)) {
+        // A playlist opens as a tab, or shows the one it has; someone
+        // else's is read-only there. Liked Songs doesn't.
+        if (!playlist.liked) {
             TextButton(if (playlist.open) "SHOW TAB" else "OPEN AS TAB", {
                 core.apply(Action.OpenAsTab(playlist.uri, playlist.name))
                 core.spotifySongs = false

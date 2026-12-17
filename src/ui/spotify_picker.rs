@@ -49,14 +49,6 @@ impl Picker {
             private: true,
         }
     }
-
-    /// Asks for a new playlist's name at once, `name` to start with.
-    pub fn naming(tracks: Vec<TrackRef>, name: String) -> Self {
-        Self {
-            naming: Some(name.clone()),
-            ..Self::new(tracks, name)
-        }
-    }
 }
 
 pub fn draw(ui: &Ui, view: &View, inputs: &mut Inputs, actions: &mut Actions) {

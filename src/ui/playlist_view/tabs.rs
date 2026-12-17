@@ -9,7 +9,7 @@ use egui::{
 
 use super::menu::item;
 use super::{RowDrag, SCROLL_EDGE};
-use crate::action::{Actions, Desktop, PlaylistsAction, SpotifyTabAction, SyncAction};
+use crate::action::{Actions, PlaylistsAction, SpotifyTabAction, SyncAction};
 use crate::ui::dialog::{self, Answer};
 use crate::ui::skin_paint;
 use crate::ui::theme::{self, Palette};
@@ -651,17 +651,6 @@ fn tab(
                 {
                     actions.push(SyncAction::PutOnSpotify(list.id));
                 }
-            }
-            if item(ui, "Export to Spotify…", list.count > 0)
-                .on_hover_text("Copies its songs to a new playlist on Spotify")
-                .clicked()
-                && let Some(songs) = view.library.get(list.id)
-            {
-                actions.push(Desktop::PickSpotifyPlaylist {
-                    tracks: songs.entries().iter().map(|e| e.track.clone()).collect(),
-                    name: list.name.to_string(),
-                    new: true,
-                });
             }
             if item(ui, "Duplicate", true)
                 .on_hover_text("Copies it into a new tab here: its songs, not its sync")

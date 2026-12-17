@@ -35,13 +35,11 @@ pub enum Desktop {
     CopyLinks(Vec<String>),
     /// Fetches a cover the catalog wants to show, unless it has it.
     LoadCover(String),
-    /// Asks which Spotify playlist to copy these songs to, or with `new`
-    /// only the name of a new one; `name` (their tab's) is the name
-    /// offered.
+    /// Asks which Spotify playlist to copy these songs to; `name` (their
+    /// tab's) is the name offered for a new one.
     PickSpotifyPlaylist {
         tracks: Vec<spotless_core::model::TrackRef>,
         name: String,
-        new: bool,
     },
 }
 

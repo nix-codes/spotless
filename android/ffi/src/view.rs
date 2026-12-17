@@ -326,6 +326,23 @@ pub struct Tab {
     pub spotify: bool,
     /// A tab on Spotify's: how it stands. None for any other.
     pub sync: Option<TabSync>,
+    /// On Spotify, its playlist made there: not still being put there.
+    pub made: bool,
+    /// Someone else's playlist: its songs and name can't be changed here.
+    pub read_only: bool,
+    /// On all the account's devices: None if not.
+    pub everywhere: Option<Everywhere>,
+    /// Its songs not from Spotify: while there are any, it can't be put
+    /// on Spotify.
+    pub not_from_spotify: u32,
+}
+
+/// A tab on all the account's devices: whether that's done yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Everywhere {
+    /// What opens it on the other devices is still being made.
+    Making,
+    On,
 }
 
 /// How a tab on Spotify stands, for its tab's mark.
@@ -364,6 +381,10 @@ pub(crate) fn tabs(state: &State) -> Tabs {
                         .sum(),
                     spotify: true,
                     sync: None,
+                    made: false,
+                    read_only: false,
+                    everywhere: None,
+                    not_from_spotify: 0,
                 }),
                 _ => state.library.get(id).map(|list| Tab {
                     id: id.0,
@@ -378,6 +399,20 @@ pub(crate) fn tabs(state: &State) -> Tabs {
                         },
                         Some(SyncStatus::UpToDate) | None => TabSync::UpToDate,
                     }),
+                    made: list.on_spotify_made(),
+                    read_only: list.read_only(),
+                    everywhere: list.everywhere().map(|made| {
+                        if made {
+                            Everywhere::On
+                        } else {
+                            Everywhere::Making
+                        }
+                    }),
+                    not_from_spotify: count(
+                        (list.entries().iter())
+                            .filter(|entry| !entry.track.uri.is_spotify())
+                            .count(),
+                    ),
                 }),
             })
             .collect(),

@@ -242,14 +242,10 @@ impl App {
                     self.quitting = true;
                 }
             }
-            Desktop::PickSpotifyPlaylist { tracks, name, new } => {
-                self.inputs.spotify_pick = Some(if new {
-                    crate::ui::Picker::naming(tracks, name)
-                } else {
-                    self.controller
-                        .apply(SpotifyListsAction::ReadSpotifyPlaylists);
-                    crate::ui::Picker::new(tracks, name)
-                });
+            Desktop::PickSpotifyPlaylist { tracks, name } => {
+                self.controller
+                    .apply(SpotifyListsAction::ReadSpotifyPlaylists);
+                self.inputs.spotify_pick = Some(crate::ui::Picker::new(tracks, name));
             }
             Desktop::CopyLinks(uris) => {
                 let links = spotless_core::spotify::links(uris.iter().map(String::as_str));
