@@ -37,7 +37,7 @@ impl Worker {
                 }
             }
             Command::PutOnSpotify { list, name } => {
-                let sent = self.on_session(move |session| async move {
+                let sent = self.on_list(move |session| async move {
                     let result = playlists::create(&session, &name, true, &[])
                         .await
                         .map_err(|e| format!("{e:#}"));
@@ -49,7 +49,7 @@ impl Worker {
                 }
             }
             Command::Tick { list, real } => {
-                let sent = self.on_session(move |session| async move {
+                let sent = self.on_list(move |session| async move {
                     let result = everywhere::tick(&session, &real)
                         .await
                         .map_err(|e| format!("{e:#}"));
@@ -61,7 +61,7 @@ impl Worker {
                 }
             }
             Command::Untick { real } => {
-                self.on_session(move |session| async move {
+                self.on_list(move |session| async move {
                     let result = everywhere::untick(&session, &real)
                         .await
                         .map_err(|e| format!("{e:#}"));
@@ -69,7 +69,7 @@ impl Worker {
                 });
             }
             Command::MetaFolder { ticked } => {
-                self.on_session(move |session| async move {
+                self.on_list(move |session| async move {
                     let result = everywhere::read_folder(&session, &ticked)
                         .await
                         .map_err(|e| format!("{e:#}"));

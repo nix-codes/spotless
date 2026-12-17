@@ -460,6 +460,29 @@ pub(super) async fn create_in_folder(
     folder: &str,
 ) -> Result<String> {
     let uri = playlists::create(session, name, true, songs).await?;
+    // Another device may change the list meanwhile: read again and tried
+    // once more, then the playlist just made goes, rather than stay out
+    // of the folder.
+    let mut moved = into_folder(session, &uri, folder).await;
+    if moved.is_err() {
+        tokio::time::sleep(LIST_AGAIN).await;
+        moved = into_folder(session, &uri, folder).await;
+    }
+    if let Err(error) = moved {
+        if let Err(e) = playlists::unlist(session, &uri).await {
+            log::warn!("unable to delete {uri}, out of the {folder} folder: {e:#}");
+        }
+        return Err(error);
+    }
+    Ok(uri)
+}
+
+/// How long before the list is read again for a second try.
+const LIST_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Moves playlist `uri` last into the folder by this name, made first in
+/// the list if there's none.
+async fn into_folder(session: &Session, uri: &str, folder: &str) -> Result<()> {
     // `create` lists it first; it moves into the folder.
     let root = rootlist(session).await?;
     let at = root
@@ -501,8 +524,8 @@ pub(super) async fn create_in_folder(
     };
     post_rootlist(session, root.revision.clone(), ops)
         .await
-        .with_context(|| format!("Spotify made the playlist but didn't put it in the {folder} folder"))?;
-    Ok(uri)
+        .with_context(|| format!("Spotify didn't put the playlist in the {folder} folder"))?;
+    Ok(())
 }
 
 /// Takes the folder by this name out of the account's list if nothing is
@@ -563,18 +586,25 @@ pub(super) async fn rootlist(session: &Session) -> Result<SelectedListContent> {
 /// Where the folder by this name (the first, if several) starts and ends
 /// in the list.
 pub(super) fn find_folder(root: &SelectedListContent, folder: &str) -> Option<(usize, usize)> {
+    find_folders(root, folder).into_iter().next()
+}
+
+/// Where each folder by this name starts and ends in the list, in order:
+/// two devices making it at once make two.
+pub(super) fn find_folders(root: &SelectedListContent, folder: &str) -> Vec<(usize, usize)> {
     let items = &root.contents.items;
-    let (start, group) = items.iter().enumerate().find_map(|(i, item)| {
-        let rest = item.uri().strip_prefix("spotify:start-group:")?;
-        let (group, name) = rest.split_once(':')?;
-        (decode_name(name) == folder).then(|| (i, group.to_string()))
-    })?;
-    let end_uri = format!("spotify:end-group:{group}");
-    let end = items[start..]
-        .iter()
-        .position(|item| item.uri() == end_uri)?
-        + start;
-    Some((start, end))
+    (items.iter().enumerate())
+        .filter_map(|(start, item)| {
+            let rest = item.uri().strip_prefix("spotify:start-group:")?;
+            let (group, name) = rest.split_once(':')?;
+            if decode_name(name) != folder {
+                return None;
+            }
+            let end_uri = format!("spotify:end-group:{group}");
+            let end = items[start..].iter().position(|item| item.uri() == end_uri)? + start;
+            Some((start, end))
+        })
+        .collect()
 }
 
 /// A folder's name for its URI: `+` for spaces, `%XX` for what isn't a

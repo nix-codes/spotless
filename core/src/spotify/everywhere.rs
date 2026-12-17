@@ -42,19 +42,20 @@ pub struct Metas {
     pub gone: Vec<String>,
 }
 
-/// The metadata playlists in the account's list, in order; none when it
-/// has no [spotless-sync] folder.
+/// The metadata playlists in the account's list, in order, from every
+/// [spotless-sync] folder; none when it has none.
 async fn read(session: &Session) -> Result<Vec<MetaList>> {
     Ok(lists_in(&synced::rootlist(session).await?))
 }
 
 fn lists_in(root: &SelectedListContent) -> Vec<MetaList> {
-    let Some((start, end)) = synced::find_folder(root, META_FOLDER) else {
-        return Vec::new();
-    };
     let items = &root.contents.items;
     let metas = &root.contents.meta_items;
-    (start + 1..end)
+    let mut seen = HashSet::new();
+    (synced::find_folders(root, META_FOLDER).into_iter())
+        .flat_map(|(start, end)| start + 1..end)
+        // Folders made at once may overlap.
+        .filter(|&i| seen.insert(i))
         .filter(|&i| items[i].uri().starts_with("spotify:playlist:"))
         .filter_map(|i| {
             let name = metas.get(i)?.attributes.name();
@@ -203,6 +204,46 @@ mod tests {
         assert_eq!(lists.len(), 1);
         assert_eq!(lists[0].uri, "spotify:playlist:m1");
         assert_eq!(lists[0].of, format!("spotify:playlist:{ID}"));
+    }
+
+    #[test]
+    fn every_folder_made_at_once_is_read_overlapping_or_not() {
+        let item = |uri: &str| Item {
+            uri: Some(uri.into()),
+            ..Default::default()
+        };
+        let meta = |name: &str| MetaItem {
+            attributes: MessageField::some(ListAttributes {
+                name: Some(name.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut root = SelectedListContent::new();
+        let contents = root.contents.mut_or_insert_default();
+        // As the list was left by ticks at once: one folder, then two
+        // overlapping, a playlist between them out of any.
+        contents.items = vec![
+            item("spotify:start-group:1a:%5Bspotless-sync%5D"),
+            item("spotify:playlist:m1"),
+            item("spotify:end-group:1a"),
+            item("spotify:playlist:outside"),
+            item("spotify:start-group:2b:%5Bspotless-sync%5D"),
+            item("spotify:playlist:m2"),
+            item("spotify:start-group:3c:%5Bspotless-sync%5D"),
+            item("spotify:playlist:m3"),
+            item("spotify:end-group:2b"),
+            item("spotify:playlist:m4"),
+            item("spotify:end-group:3c"),
+        ];
+        contents.meta_items = (contents.items.iter())
+            .map(|item| meta(if item.uri().starts_with("spotify:playlist:") { ID } else { "" }))
+            .collect();
+        let uris: Vec<_> = lists_in(&root).into_iter().map(|list| list.uri).collect();
+        assert_eq!(
+            uris,
+            ["m1", "m2", "m3", "m4"].map(|m| format!("spotify:playlist:{m}"))
+        );
     }
 
     #[test]

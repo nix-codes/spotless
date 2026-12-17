@@ -29,7 +29,7 @@ impl Worker {
                 name,
                 notice,
             } => {
-                self.on_session(move |session| async move {
+                self.on_list(move |session| async move {
                     let result = match playlists::unlist(&session, &playlist).await {
                         Ok((at, item)) => Ok(Unlisted {
                             playlist,
@@ -47,7 +47,7 @@ impl Worker {
                 });
             }
             Command::RelistSpotifyPlaylist(unlisted) => {
-                self.on_session(move |session| async move {
+                self.on_list(move |session| async move {
                     let result =
                         match playlists::relist(&session, unlisted.at, &unlisted.item).await {
                             Ok(()) => Ok(unlisted),
@@ -57,7 +57,7 @@ impl Worker {
                 });
             }
             Command::CopyToSpotify { target, songs } => {
-                self.on_session(move |session| async move {
+                self.on_list(move |session| async move {
                     let result = match &target {
                         SpotifyTarget::New { name, private } => {
                             playlists::create(&session, name, *private, &songs).await

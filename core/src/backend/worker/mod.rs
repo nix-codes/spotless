@@ -63,6 +63,10 @@ pub(super) struct Worker {
     browser: Browser,
     emit: Emit,
     session: Option<Session>,
+    /// Held while the account's list of playlists is changed: each change
+    /// reads the list, then posts against what it read, so two at once
+    /// clash (Spotify answers 500), as every playlist moved ticked at once.
+    list_turn: Arc<tokio::sync::Mutex<()>>,
     engine: Option<Engine>,
     /// Scrobbles to Last.fm, once `run` has started it.
     scrobbler: Option<Scrobbler>,
@@ -133,6 +137,7 @@ impl Worker {
             browser,
             emit,
             session: None,
+            list_turn: Arc::default(),
             engine: None,
             scrobbler: None,
             listenbrainz: None,
@@ -308,6 +313,19 @@ impl Worker {
         let work = work(session);
         tokio::spawn(async move { emit(work.await) });
         true
+    }
+
+    /// As `on_session`, for work that changes the account's list of
+    /// playlists: one at a time, in the order sent.
+    fn on_list<F>(&self, work: impl FnOnce(Session) -> F + Send + 'static) -> bool
+    where
+        F: Future<Output = Event> + Send + 'static,
+    {
+        let turn = Arc::clone(&self.list_turn);
+        self.on_session(move |session| async move {
+            let _turn = turn.lock_owned().await;
+            work(session).await
+        })
     }
 
     /// Lets the session go, stopping a Spotify song (one from elsewhere
