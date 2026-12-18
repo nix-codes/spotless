@@ -77,7 +77,8 @@ allows playback in other apps for Premium accounts.
   of your own to change. It opens on this device only, unless you choose
   *Put on all my devices* (⇅ beside the cloud): then it opens by itself on
   your other devices, at the same song (shown stopped; Q marks stay on each
-  device), until *Take off my other devices*. Closing a tab closes it on
+  device; one paused there stops at the song you moved on to), until *Take
+  off my other devices*. Closing a tab closes it on
   that device only and leaves the playlist on Spotify. *Remove from
   Spotify…* is the only way Spotless deletes a playlist: it asks first,
   UNDO puts it back, and the tab stays, as a local one with the same

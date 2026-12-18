@@ -5,7 +5,9 @@
 //! at a time per playlist. On all devices, its position, the song alone,
 //! is written once a song has played a few seconds (skipping through
 //! songs writes only the one stopped at), as it's paused or stopped, and
-//! as the app is left; never when it's the song written last.
+//! as the app is left; never when it's the song written last. Another
+//! device's newer position moves it, unless it plays here; paused here,
+//! it stops at the other device's song.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -14,7 +16,7 @@ use super::Controller;
 use crate::action::SyncAction;
 use crate::backend::{Command, SessionState};
 use crate::model::sync::{EPOCH, ItemId, Link, Position, merge};
-use crate::model::{AlbumRef, Entry, EntryId, PlaylistId, TrackRef};
+use crate::model::{AlbumRef, Entry, EntryId, Playlist, PlaylistId, TrackRef};
 use crate::playback::engine::Status;
 use crate::spotify::synced::{Changed, Done, Job};
 
@@ -222,6 +224,7 @@ impl Controller {
         };
         let state = &mut self.state;
         let playing_here = state.transport.playing_list() == Some(id);
+        let paused_here = playing_here && state.player.status == Status::Paused;
         let library = &mut state.library;
         let Some(list) = library.get_mut(id) else {
             return;
@@ -321,7 +324,10 @@ impl Controller {
         link.base = remote;
         link.revision = ItemId::from_bytes(&done.remote.revision).0;
 
-        // The position: Spotify's, if newer, unless it plays here.
+        // The position: Spotify's, if newer, unless it plays here. Paused
+        // here on another song, it stops there: another device has moved
+        // on since.
+        let mut stop_at = None;
         if let Some(theirs) = done.position.filter(|_| link.keeps_position()) {
             let newer = link
                 .position
@@ -329,15 +335,24 @@ impl Controller {
                 .is_none_or(|known| theirs.saved_at > known.saved_at);
             if newer {
                 link.position = Some(theirs.clone());
-                // Even at the same song: it shows stopped, not paused
-                // where it was here.
                 if !playing_here {
+                    // Even at the same song: it shows stopped, not paused
+                    // where it was here.
                     list.set_position(&theirs);
+                } else if paused_here && moves(list, &theirs) {
+                    stop_at = Some(theirs);
                 }
             }
         }
 
-        let requests = state.transport.edited(&mut state.library, id);
+        let mut requests = Vec::new();
+        if let Some(theirs) = stop_at {
+            requests = state.transport.stop(&mut state.library);
+            if let Some(list) = state.library.get_mut(id) {
+                list.set_position(&theirs);
+            }
+        }
+        requests.extend(state.transport.edited(&mut state.library, id));
         self.carry_out(requests);
         self.state.sync.insert(id, SyncStatus::UpToDate);
         self.sync_if_due(id, false, again);
@@ -715,6 +730,13 @@ impl Controller {
 }
 
 /// Seconds since [`EPOCH`], as a position is saved at.
+/// Whether `position` is on another song of `list` than its cursor's.
+fn moves(list: &Playlist, position: &Position) -> bool {
+    let here = list.cursor().and_then(|cursor| list.get(cursor)?.item.clone());
+    here != position.song
+        && (list.entries().iter()).any(|entry| entry.item.is_some() && entry.item == position.song)
+}
+
 fn saved_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
