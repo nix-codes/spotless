@@ -1021,6 +1021,36 @@ fn a_tab_put_on_spotify_is_kept_the_same_as_its_new_playlist() {
     assert!(rig.sent().iter().any(|c| matches!(c, Command::Tick { real, .. } if real == MINE)));
 }
 
+/// A Spotless before playlists on Spotify saved the file: the tab lost its
+/// link, and its songs kept the IDs of the playlist it was.
+#[test]
+fn a_tab_whose_songs_kept_old_ids_is_put_on_spotify_whole() {
+    let mut rig = Rig::new("sync-put-old-ids");
+    ready(&mut rig);
+    rig.controller
+        .apply(PlaylistsAction::NewPlaylistWith(tracks([1, 2])));
+    let list = rig.controller.state().viewed;
+    let gym = rig.controller.state.library.get_mut(list).unwrap();
+    let old: Vec<_> = (gym.entries().iter().zip([71, 72]))
+        .map(|(entry, n)| (entry.id, item(n)))
+        .collect();
+    gym.set_items(&old);
+    rig.sent();
+
+    rig.controller.apply(SyncAction::PutOnSpotify(list));
+    rig.tell(Event::PutOnSpotify {
+        list,
+        result: Ok(URI.into()),
+    });
+    let job = jobs(&mut rig).pop().expect("sent whole");
+    assert!(job.local.iter().all(|(_, item, _)| item.is_none()));
+    rig.tell(Event::Synced {
+        list,
+        result: Ok(done(&job, &[1, 2], None)),
+    });
+    assert_eq!(titles(&rig, list), ["Song 1", "Song 2"]);
+}
+
 #[test]
 fn only_a_tab_of_spotify_songs_is_put_on_spotify_signed_in() {
     let mut rig = Rig::new("put-on-spotify-refused");

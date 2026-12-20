@@ -666,6 +666,9 @@ impl Controller {
         // Made on Spotify first: the URI follows. Never saved without it.
         let link = Link::opened(String::new(), name.clone(), user.clone());
         if let Some(list) = self.state.library.get_mut(id) {
+            // IDs left from a playlist it was before would read as songs
+            // taken out of the new one since, and go from here too.
+            list.clear_items();
             list.sync = Some(link);
         }
         self.state.sync.insert(id, SyncStatus::Waiting);
