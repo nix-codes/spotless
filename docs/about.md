@@ -240,6 +240,11 @@ description: leave those be.
 
 Uninstalling keeps these; delete the folders to remove them too.
 
+The playlists are in `playlists.json` there. Spotless keeps it as each of
+the last seven days you used it found it, in `playlist-copies`: to go back
+to one, close Spotless and put it in place of `playlists.json`. A Spotless
+older than the one that last saved your playlists doesn't open them.
+
 ## Status
 
 Spotless is young. Linux is its main platform; the Windows build is new and

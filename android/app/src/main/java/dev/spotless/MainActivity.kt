@@ -77,7 +77,7 @@ private fun Screens(core: Core) {
     // all, as at the first start, and until a MEGA folder is chosen instead.
     val empty = core.tabs.tabs.all { it.songs == 0u }
     when {
-        core.signedOut && empty && !core.withoutSpotify -> SignInScreen(core)
+        core.session == Session.Outdated || core.signedOut && empty && !core.withoutSpotify -> SignInScreen(core)
         else -> if (core.scanning) {
             BackHandler { core.scanning = false }
             Scanner(core)

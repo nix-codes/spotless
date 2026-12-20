@@ -27,6 +27,7 @@ fun SignInScreen(core: Core) {
     val status = when (session) {
         Session.SigningIn -> "WAITING FOR YOUR BROWSER"
         is Session.Failed -> "COULDN'T SIGN IN"
+        Session.Outdated -> "UPDATE NEEDED"
         else -> "NOT SIGNED IN"
     }
     Column(
@@ -43,6 +44,15 @@ fun SignInScreen(core: Core) {
                 style = body(20.sp, Classic.lcd, FontWeight.Bold).copy(letterSpacing = 0.4.em),
             )
             BasicText(status, style = mono(14.sp, Classic.dim))
+        }
+        // Nothing to sign in to or open until then.
+        if (session == Session.Outdated) {
+            BasicText(
+                "Your playlists were saved by a newer Spotless. Update this one to open them: " +
+                    "until then it leaves them as they are.",
+                style = body(15.sp, Classic.chrome, FontWeight.Normal).copy(lineHeight = 23.sp),
+            )
+            return@Column
         }
         if (session is Session.Failed) {
             BasicText(

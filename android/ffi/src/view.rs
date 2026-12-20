@@ -125,6 +125,9 @@ pub enum Session {
     Failed {
         message: String,
     },
+    /// The playlists were saved by a newer Spotless: this one is to be
+    /// updated.
+    Outdated,
 }
 
 pub(crate) fn session(state: &State) -> Session {
@@ -136,6 +139,7 @@ pub(crate) fn session(state: &State) -> Session {
         SessionState::Failed(message) => Session::Failed {
             message: message.clone(),
         },
+        SessionState::Outdated => Session::Outdated,
     }
 }
 
@@ -543,7 +547,10 @@ pub struct Song {
 fn signed_out(state: &State) -> bool {
     matches!(
         state.session,
-        SessionState::SignedOut | SessionState::SigningIn | SessionState::Failed(_)
+        SessionState::SignedOut
+            | SessionState::SigningIn
+            | SessionState::Failed(_)
+            | SessionState::Outdated
     )
 }
 

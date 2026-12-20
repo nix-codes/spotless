@@ -250,6 +250,9 @@ pub enum SessionState {
         user: String,
     },
     Failed(String),
+    /// The playlists were saved by a newer Spotless: this one leaves them
+    /// as they are, and starts nothing, until it's updated.
+    Outdated,
 }
 
 #[derive(Debug)]

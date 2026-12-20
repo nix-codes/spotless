@@ -6,6 +6,7 @@
 //! be read is moved aside as `*.bad` rather than overwritten.
 
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,15 @@ use crate::paths::Paths;
 use crate::phosphor::Phosphor;
 use crate::playback::equaliser::{Equaliser, Preset};
 
-const LIBRARY_VERSION: u32 = 1;
+/// The format of `playlists.json`, raised as it gains what a Spotless
+/// before would drop on saving it: that one then leaves the file be.
+/// 2: what ties a playlist to Spotify (`spotify`), since 3.0.0, which still
+/// wrote 1.
+const LIBRARY_VERSION: u32 = 2;
+
+/// Copies of `playlists.json` are kept for this many of the last days it
+/// was saved on.
+const COPIES: usize = 7;
 
 #[derive(Serialize, Deserialize)]
 struct LibraryFile {
@@ -200,9 +209,26 @@ impl DeckMedia {
     }
 }
 
+/// Whether the playlists were saved by a newer Spotless, in a format this
+/// one can't read whole: they're neither opened nor saved over.
+pub fn saved_by_newer(paths: &Paths) -> bool {
+    #[derive(Deserialize)]
+    struct Format {
+        version: u32,
+    }
+    std::fs::read(paths.playlists())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Format>(&bytes).ok())
+        .is_some_and(|format| format.version > LIBRARY_VERSION)
+}
+
 /// The saved playlists, or a fresh library with only Default.
 pub fn load_library(paths: &Paths) -> (Library, Tabs) {
     let path = paths.playlists();
+    if saved_by_newer(paths) {
+        log::error!("{} was saved by a newer Spotless", path.display());
+        return (Library::new(), Tabs::default());
+    }
     match read_library(&path) {
         Ok(Some(loaded)) => loaded,
         Ok(None) => (Library::new(), Tabs::default()),
@@ -254,7 +280,18 @@ fn keep_before_move(path: &Path, bytes: &[u8]) {
 /// The copy of playlists.json as it was before synced playlists moved.
 const BEFORE_MOVE: &str = "playlists.before-move.json";
 
+/// Saves the playlists, unless a newer Spotless saved them.
 pub fn save_library(paths: &Paths, library: &Library, tabs: Tabs) -> Result<()> {
+    if saved_by_newer(paths) {
+        bail!("{} was saved by a newer Spotless", paths.playlists().display());
+    }
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs() / 86_400);
+    // Saving matters more than the copy.
+    if let Err(error) = keep_copy(paths, days) {
+        log::error!("unable to keep a copy of the playlists: {error:#}");
+    }
     let file = LibraryFile {
         version: LIBRARY_VERSION,
         library: library.clone(),
@@ -263,6 +300,61 @@ pub fn save_library(paths: &Paths, library: &Library, tabs: Tabs) -> Result<()> 
         spotify_at: tabs.spotify_at,
     };
     write_atomically(&paths.playlists(), &serde_json::to_vec(&file)?)
+}
+
+/// Keeps `playlists.json` as it is before the first save of a day, `days`
+/// after 1970, and only the last [`COPIES`] of these.
+fn keep_copy(paths: &Paths, days: u64) -> Result<()> {
+    let folder = paths.playlist_copies();
+    let copy = folder.join(format!("playlists-{}.json", date(days)));
+    if copy.exists() {
+        return Ok(());
+    }
+    let bytes = match std::fs::read(paths.playlists()) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    std::fs::create_dir_all(&folder)
+        .with_context(|| format!("unable to create {}", folder.display()))?;
+    write_atomically(&copy, &bytes)?;
+    // Only files named as these are: anything else there is the user's.
+    let ours = |name: &str| {
+        let date = (name.strip_prefix("playlists-")).and_then(|rest| rest.strip_suffix(".json"));
+        date.is_some_and(|date| {
+            date.len() == 10 && date.chars().all(|c| c.is_ascii_digit() || c == '-')
+        })
+    };
+    let mut copies: Vec<String> = std::fs::read_dir(&folder)?
+        .filter_map(|file| file.ok()?.file_name().into_string().ok())
+        .filter(|name| ours(name))
+        .collect();
+    copies.sort_unstable();
+    let old = copies.len().saturating_sub(COPIES);
+    for name in &copies[..old] {
+        std::fs::remove_file(folder.join(name))?;
+    }
+    Ok(())
+}
+
+/// The day `days` after 1970-01-01, as `2026-12-19` (UTC).
+fn date(days: u64) -> String {
+    let leap = |year: u64| year.is_multiple_of(4) && !year.is_multiple_of(100) || year.is_multiple_of(400);
+    let (mut year, mut left) = (1970, days);
+    while left >= 365 + u64::from(leap(year)) {
+        left -= 365 + u64::from(leap(year));
+        year += 1;
+    }
+    let february = 28 + u64::from(leap(year));
+    let mut month = 1;
+    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30] {
+        if left < length {
+            break;
+        }
+        left -= length;
+        month += 1;
+    }
+    format!("{year:04}-{month:02}-{:02}", left + 1)
 }
 
 /// What Browse's home page lists: recent searches and artists, newest
@@ -640,6 +732,74 @@ mod tests {
         std::fs::write(paths.playlists(), synced.replace("Gym", "Run")).unwrap();
         load_library(&paths);
         assert_eq!(std::fs::read(&copy).unwrap(), synced.as_bytes(), "the first copy stays");
+    }
+
+    #[test]
+    fn a_library_saved_by_a_newer_spotless_is_left_as_it_is() {
+        let paths = temporary_paths("newer");
+        // Not even its playlists need be in a shape known here.
+        let newer = format!(r#"{{"version":{},"playlists":"elsewhere"}}"#, LIBRARY_VERSION + 1);
+        std::fs::write(paths.playlists(), &newer).unwrap();
+        assert!(saved_by_newer(&paths));
+        let (library, tabs) = load_library(&paths);
+        assert!(save_library(&paths, &library, tabs).is_err());
+        assert_eq!(std::fs::read(paths.playlists()).unwrap(), newer.as_bytes());
+        assert!(!paths.playlists().with_extension("json.bad").exists());
+    }
+
+    #[test]
+    fn a_library_of_the_format_before_is_read_and_saved_in_this_one() {
+        let paths = temporary_paths("format");
+        let before = r#"{"version":1,"playlists":[{"id":1,"name":"Gym","entries":[],"cursor":null,"resume_ms":0,"play_next":[],"spotify":{"uri":"spotify:playlist:gym"}}],"next_entry_id":1,"next_playlist_id":2,"playing":1}"#;
+        std::fs::write(paths.playlists(), before).unwrap();
+        assert!(!saved_by_newer(&paths));
+        let (library, tabs) = load_library(&paths);
+        assert!(library.playlists()[0].on_spotify());
+        save_library(&paths, &library, tabs).unwrap();
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(paths.playlists()).unwrap()).unwrap();
+        assert_eq!(saved["version"], LIBRARY_VERSION);
+        assert_eq!(saved["playlists"][0]["spotify"]["uri"], "spotify:playlist:gym");
+    }
+
+    #[test]
+    fn the_playlists_are_kept_as_each_of_the_last_days_found_them() {
+        let paths = temporary_paths("copies");
+        let copies = || {
+            let mut names: Vec<_> = std::fs::read_dir(paths.playlist_copies())
+                .unwrap()
+                .map(|file| file.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        keep_copy(&paths, 0).unwrap();
+        assert!(!paths.playlist_copies().exists(), "nothing saved yet");
+        for day in 0..10 {
+            std::fs::write(paths.playlists(), format!("day {day}")).unwrap();
+            keep_copy(&paths, day).unwrap();
+            // Later that day: the first stays.
+            std::fs::write(paths.playlists(), "later").unwrap();
+            keep_copy(&paths, day).unwrap();
+            if day == 0 {
+                std::fs::write(paths.playlist_copies().join("playlists-mine.json"), "").unwrap();
+            }
+        }
+        let names = copies();
+        assert_eq!(names.len(), COPIES + 1);
+        assert_eq!(names[0], "playlists-1970-01-04.json");
+        assert_eq!(names[COPIES], "playlists-mine.json", "not one of these");
+        let first = paths.playlist_copies().join(&names[0]);
+        assert_eq!(std::fs::read(first).unwrap(), b"day 3");
+    }
+
+    #[test]
+    fn days_are_dated() {
+        assert_eq!(date(0), "1970-01-01");
+        assert_eq!(date(11_016), "2000-02-29");
+        assert_eq!(date(11_017), "2000-03-01");
+        assert_eq!(date(20_818), "2026-12-31");
+        assert_eq!(date(20_819), "2027-01-01");
     }
 
     #[test]

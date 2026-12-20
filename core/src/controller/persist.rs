@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::Controller;
+use crate::backend::SessionState;
 use crate::store::{self, Tabs};
 
 /// Changes are saved this long after the last one.
@@ -48,6 +49,10 @@ impl Controller {
     /// Writes the playlists, the settings and the history to their files.
     pub(super) fn write_files(&mut self) {
         self.unsaved = None;
+        // The files are a newer Spotless's.
+        if self.state.session == SessionState::Outdated {
+            return;
+        }
         let state = &mut self.state;
         state
             .transport

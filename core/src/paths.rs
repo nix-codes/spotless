@@ -48,6 +48,11 @@ impl Paths {
         self.config.join("playlists.json")
     }
 
+    /// The playlists as each of the last days found them.
+    pub fn playlist_copies(&self) -> PathBuf {
+        self.config.join("playlist-copies")
+    }
+
     pub fn settings(&self) -> PathBuf {
         self.config.join("settings.json")
     }

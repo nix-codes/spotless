@@ -532,7 +532,10 @@ fn title_bar(ui: &Ui, rect: Rect, palette: &Palette, label: &str) {
 pub(super) fn signed_out(view: &View) -> bool {
     matches!(
         view.session,
-        SessionState::SignedOut | SessionState::SigningIn | SessionState::Failed(_)
+        SessionState::SignedOut
+            | SessionState::SigningIn
+            | SessionState::Failed(_)
+            | SessionState::Outdated
     )
 }
 
@@ -567,6 +570,17 @@ fn body_contents(ui: &mut Ui, view: &View, inputs: &mut Inputs, actions: &mut Ac
             if text_button(ui, &palette, "SIGN IN AGAIN", false, true).clicked() {
                 actions.push(SettingsAction::SignIn);
             }
+        }
+        SessionState::Outdated => {
+            ui.label(heading("Update Spotless"));
+            ui.label(
+                RichText::new(
+                    "Your playlists were saved by a newer Spotless. Update this one to open \
+                     them: until then it leaves them as they are.",
+                )
+                .color(palette.list_fg),
+            );
+            return;
         }
         _ => {
             ui.label(heading("Sign in to play"));
@@ -604,6 +618,7 @@ fn status_bar(ui: &mut Ui, rect: Rect, view: &View, inputs: &mut Inputs, actions
                 SessionState::SigningIn => "Waiting for Spotify's approval in your browser".into(),
                 SessionState::Failed(message) => format!("Couldn't connect: {message}"),
                 SessionState::SignedOut => "Not signed in to Spotify".into(),
+                SessionState::Outdated => "Your playlists need a newer Spotless".into(),
             },
             palette.dim,
         ),
@@ -641,7 +656,7 @@ fn status_bar(ui: &mut Ui, rect: Rect, view: &View, inputs: &mut Inputs, actions
         SessionState::SignedOut => Some("SIGN IN"),
         SessionState::SigningIn => Some("OPEN THE PAGE AGAIN"),
         SessionState::Failed(_) => Some("SIGN IN AGAIN"),
-        SessionState::Ready { .. } | SessionState::Connecting => None,
+        SessionState::Ready { .. } | SessionState::Connecting | SessionState::Outdated => None,
     };
     if let Some(label) = sign_in.filter(|_| !sign_in_shown(view))
         && button(

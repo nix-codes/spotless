@@ -260,7 +260,7 @@ class Core(private val context: Context, demo: Boolean = false) : Host {
 
     /** No one is signed in to Spotify (connecting is still signed in): its songs don't play. */
     val signedOut: Boolean
-        get() = session.let { it == Session.SignedOut || it == Session.SigningIn || it is Session.Failed }
+        get() = session.let { it == Session.SignedOut || it == Session.SigningIn || it is Session.Failed || it == Session.Outdated }
 
     /** The first start's sign-in screen was passed by to open a MEGA folder, until the app closes. */
     var withoutSpotify by mutableStateOf(false)

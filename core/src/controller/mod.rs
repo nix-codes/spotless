@@ -128,13 +128,11 @@ impl Controller {
             search_app: settings.web_client_id(),
             audio_cache: AudioCache::from(&settings),
         };
-        let started = Backend::start(
-            paths.clone(),
-            start,
-            browser,
-            Arc::clone(&audio),
-            wake,
-        );
+        let started = if store::saved_by_newer(&paths) {
+            Err(anyhow::anyhow!("the playlists were saved by a newer Spotless"))
+        } else {
+            Backend::start(paths.clone(), start, browser, Arc::clone(&audio), wake)
+        };
         Self::with_backend(paths, settings, audio, started)
     }
 
@@ -215,6 +213,7 @@ impl Controller {
         audio: Arc<AudioLink>,
         started: anyhow::Result<Backend>,
     ) -> Self {
+        let outdated = store::saved_by_newer(&paths);
         let (mut library, tabs) = store::load_library(&paths);
         for list in library.playlists_mut() {
             let doing = match list.resume_ms {
@@ -236,6 +235,7 @@ impl Controller {
             playback.restore(list);
         }
         let (backend, session) = match started {
+            _ if outdated => (None, SessionState::Outdated),
             Ok(backend) => (Some(backend), SessionState::Connecting),
             Err(error) => (None, SessionState::Failed(format!("{error:#}"))),
         };
