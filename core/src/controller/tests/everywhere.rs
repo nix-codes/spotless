@@ -91,6 +91,7 @@ fn on_all_devices_its_position_is_written_in_its_metadata_playlist() {
         resume_s: 0,
         saved_at: u64::MAX / 2,
         marks: Vec::new(),
+        turn: None,
     };
     rig.tell(Event::PlaylistChanged(crate::spotify::synced::Changed {
         uri: META.into(),

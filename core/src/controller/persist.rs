@@ -33,6 +33,18 @@ impl Controller {
         self.sync_all(true);
     }
 
+    /// The app closes: the song playing is let go, so that a playlist on
+    /// all devices is paused where it was, for the others too.
+    pub fn close(&mut self) {
+        let state = &mut self.state;
+        let at = state.player.position_now();
+        let requests = state.transport.release(&mut state.library, at);
+        if !requests.is_empty() {
+            self.carry_out(requests);
+        }
+        self.save();
+    }
+
     /// Writes the playlists, the settings and the history to their files.
     pub(super) fn write_files(&mut self) {
         self.unsaved = None;
@@ -40,6 +52,8 @@ impl Controller {
         state
             .transport
             .remember_position(&mut state.library, state.player.position_now());
+        self.note_positions();
+        let state = &mut self.state;
         let tabs = Tabs {
             playing: state.transport.playback.playing(),
             viewed: Some(state.viewed),

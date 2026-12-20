@@ -651,7 +651,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.controller.save();
+        self.controller.close();
         // The positions of the playlists on all devices, sent as it closes.
         self.controller
             .wait_for_syncs(std::time::Duration::from_secs(3));

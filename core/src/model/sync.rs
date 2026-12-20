@@ -2,9 +2,12 @@
 //!
 //! Its songs are the Spotify playlist's, each known by the ID Spotify
 //! gives it there ([`ItemId`]). On all the account's devices, where it's
-//! up to (its song; Q marks stay on each device) is written in its
-//! metadata playlist's description ([`Position`]), as Spotify keeps no
-//! data of Spotless's own. Edits, here and on the other devices, meet in [`merge`]: what
+//! up to (its song, the time in it and whether it plays; Q marks stay on
+//! each device) is written in its metadata playlist's description
+//! ([`Position`]), as Spotify keeps no data of Spotless's own. One device
+//! plays it at a time: the one where play was pressed last holds it, and
+//! writes where it is ([`Link::note`]); the others follow ([`Link::take`]).
+//! Edits, here and on the other devices, meet in [`merge`]: what
 //! Spotify has now, with this device's changes since the songs were last
 //! the same ([`Link::base`]) made again on it, each by song ID, so it
 //! makes no odds whether they were made online or off.
@@ -53,6 +56,12 @@ pub struct Link {
     /// written again and an older one doesn't win.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
+    /// Where this device has got to since, not on Spotify yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Position>,
+    /// Play was pressed on this device last, as far as it knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
     /// The account that opened it: only that account's word that it was
     /// deleted takes it away, and only it puts it on all its devices.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -99,6 +108,8 @@ impl Link {
             meta: Some(String::new()),
             // Written again, in the metadata playlist.
             position: None,
+            pending: None,
+            held: false,
             followed: false,
             by_folder: false,
             ..self
@@ -109,6 +120,160 @@ impl Link {
     pub fn meta_uri(&self) -> Option<&str> {
         self.meta.as_deref().filter(|uri| !uri.is_empty())
     }
+
+    /// Takes note of where this device is now, when it was at `seen`
+    /// before (None: not looked at yet), and of what there is to write, if
+    /// anything, in `pending`. Answers whether that changed.
+    ///
+    /// Pressing play always takes the playlist over. From then on this
+    /// device writes its song, and its pause or stop. One that doesn't
+    /// hold it writes only a song chosen while nothing plays. What another
+    /// device wrote is never by itself a reason to write.
+    pub fn note(&mut self, seen: Option<&Here>, here: &Here, now: u64) -> bool {
+        let plays = here.doing == Doing::Playing;
+        let played = seen.is_some_and(|seen| seen.doing == Doing::Playing);
+        let last = self.pending.as_ref().or(self.position.as_ref());
+        let mut resume_s = here.resume_s;
+        let since = match last {
+            Some(_) if seen.is_some_and(|seen| seen.same(here)) => return false,
+            // Goes on, at another song: from its start, whatever the player
+            // still says of the one before.
+            Some(last) if plays && played && self.held => {
+                resume_s = 0;
+                last.turn.map_or(now, |turn| turn.since)
+            }
+            // Play was pressed: later than any time known, whatever this
+            // device's clock says.
+            _ if plays => {
+                self.held = true;
+                let known = last.and_then(|last| last.turn).map_or(0, |turn| turn.since);
+                now.max(known.saturating_add(1))
+            }
+            // As the app starts: nothing was done here.
+            Some(_) if seen.is_none() => return false,
+            Some(last) if !self.held && (last.plays() || last.song == here.song) => return false,
+            last => last.and_then(|last| last.turn).map_or(0, |turn| turn.since),
+        };
+        let saved_at = last.map_or(0, |last| last.saved_at.saturating_add(1));
+        let position = Position {
+            song: here.song.clone(),
+            resume_s,
+            saved_at: now.max(saved_at),
+            marks: Vec::new(),
+            turn: Some(Turn {
+                doing: here.doing,
+                since,
+            }),
+        };
+        // Back at what Spotify has, as after skipping on and back.
+        let known = self.position.as_ref().is_some_and(|known| {
+            plays && self.held && known.song == position.song && known.turn == position.turn
+        });
+        self.pending = (!known).then_some(position);
+        true
+    }
+
+    /// Takes in the position Spotify has. Answers whether it's another
+    /// device's, later than this one's: the playlist then follows it.
+    /// `sent`: the one this device sent last. `sounding`: it plays here.
+    pub fn take(&mut self, theirs: &Position, sent: Option<&Position>, sounding: bool) -> bool {
+        if sent == Some(theirs) {
+            self.position = Some(theirs.clone());
+            if self.pending.as_ref() == sent {
+                self.pending = None;
+            }
+            return false;
+        }
+        let mine = self.pending.as_ref().or(self.position.as_ref());
+        if mine.is_some_and(|mine| mine == theirs || mine.newer_than(theirs)) {
+            return false;
+        }
+        self.position = Some(theirs.clone());
+        self.pending = None;
+        // A Spotless before turns doesn't know of them: what plays here
+        // plays on.
+        self.held &= theirs.turn.is_none() && sounding;
+        true
+    }
+
+    /// As the app starts: if it ended while this device played, without a
+    /// word, it's paused at `here`. It's as old as what it was, so that a
+    /// device that played since keeps the playlist.
+    pub fn interrupted(&mut self, here: &Here) {
+        let last = self.pending.as_ref().or(self.position.as_ref());
+        let Some(last) = last.filter(|last| self.held && last.plays()) else {
+            return;
+        };
+        self.pending = Some(Position {
+            song: here.song.clone(),
+            resume_s: here.resume_s,
+            saved_at: last.saved_at.saturating_add(1),
+            marks: Vec::new(),
+            turn: last.turn.map(|turn| Turn {
+                doing: here.doing,
+                ..turn
+            }),
+        });
+    }
+}
+
+/// What a device does with a playlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Doing {
+    Playing,
+    Paused,
+    Stopped,
+}
+
+impl Doing {
+    const ALL: [(Self, &str); 3] = [
+        (Self::Playing, "playing"),
+        (Self::Paused, "paused"),
+        (Self::Stopped, "stopped"),
+    ];
+}
+
+/// The turn of the device that holds a playlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turn {
+    pub doing: Doing,
+    /// When play was pressed there, in seconds since [`EPOCH`]: the later
+    /// of two turns wins.
+    pub since: u64,
+}
+
+impl Turn {
+    /// `playing:since`, with `since` in base 36.
+    fn encode(self) -> String {
+        let word = Doing::ALL
+            .iter()
+            .find(|(doing, _)| *doing == self.doing)
+            .map_or("", |(_, word)| word);
+        format!("{word}:{}", base36(self.since))
+    }
+
+    fn decode(text: &str) -> Option<Self> {
+        let (word, since) = text.split_once(':')?;
+        let (doing, _) = Doing::ALL.into_iter().find(|(_, known)| *known == word)?;
+        let since = u64::from_str_radix(since, 36).ok()?;
+        Some(Self { doing, since })
+    }
+}
+
+/// Where a playlist is on this device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Here {
+    pub song: Option<ItemId>,
+    pub doing: Doing,
+    pub resume_s: u32,
+}
+
+impl Here {
+    /// The time within the song is none of it: moving within a song writes
+    /// nothing.
+    fn same(&self, other: &Self) -> bool {
+        self.song == other.song && self.doing == other.doing
+    }
 }
 
 /// Where a playlist on all devices is up to, as its metadata playlist's
@@ -117,9 +282,7 @@ impl Link {
 pub struct Position {
     /// The cursor's song; None for an empty playlist.
     pub song: Option<ItemId>,
-    /// Where to resume it, in seconds: always 0 now, as a song shows
-    /// stopped on the other device. Positions are written too seldom for
-    /// the time to be right; the field stays for the format.
+    /// Where in the song it was as it was saved, in seconds; 0 stopped.
     pub resume_s: u32,
     /// When it was saved, in seconds since [`EPOCH`]: the newer of two
     /// wins.
@@ -127,6 +290,10 @@ pub struct Position {
     /// Q marks, in the order they play: always none now, as they stay on
     /// each device; the field stays for the format.
     pub marks: Vec<ItemId>,
+    /// Whose turn it is. None: written by a Spotless before turns,
+    /// which knows the song alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<Turn>,
 }
 
 /// 2026-01-01 00:00 UTC, in Unix seconds: when saved times count from.
@@ -185,24 +352,59 @@ impl Position {
             resume_s,
             saved_at,
             marks,
+            turn: None,
         })
     }
 
     /// A metadata playlist's description: a line for people, then the
-    /// position.
+    /// turn, then the position. A Spotless before turns reads the last
+    /// word alone.
     pub fn describe(&self) -> String {
-        format!("{META_NOTE} {}", self.encode())
+        match self.turn {
+            Some(turn) => format!("{META_NOTE} {} {}", turn.encode(), self.encode()),
+            None => format!("{META_NOTE} {}", self.encode()),
+        }
     }
 
-    /// The position in a metadata playlist's description: its last word.
+    /// The position in a metadata playlist's description.
     pub fn from_description(text: &str) -> Option<Self> {
-        Self::decode(text.split_whitespace().last()?)
+        let mut words = text.split_whitespace().rev();
+        let position = Self::decode(words.next()?)?;
+        Some(Self {
+            turn: words.next().and_then(Turn::decode),
+            ..position
+        })
     }
 
-    /// Whether it's at the same song as `other`: all a position syncs,
-    /// whenever each was saved.
-    pub fn same_song(&self, other: &Self) -> bool {
-        self.song == other.song
+    /// Whether it wins over `other`: play was pressed later, or it was
+    /// saved later in the same turn.
+    pub fn newer_than(&self, other: &Self) -> bool {
+        match (self.turn, other.turn) {
+            (Some(mine), Some(theirs)) if mine.since != theirs.since => mine.since > theirs.since,
+            _ => self.saved_at > other.saved_at,
+        }
+    }
+
+    /// Whether the device that wrote it was playing.
+    pub fn plays(&self) -> bool {
+        self.turn.is_some_and(|turn| turn.doing == Doing::Playing)
+    }
+
+    /// Where in the song it is at `now`, in ms, the song being
+    /// `duration_ms` long: counted on while it plays, and 0 past its end.
+    pub fn place_ms(&self, now: u64, duration_ms: u32) -> u32 {
+        let Some(turn) = self.turn else { return 0 };
+        let on = match turn.doing {
+            Doing::Playing => now.saturating_sub(self.saved_at),
+            Doing::Paused => 0,
+            Doing::Stopped => return 0,
+        };
+        let place = u64::from(self.resume_s).saturating_add(on).saturating_mul(1_000);
+        match u32::try_from(place) {
+            // At 0 a song shows stopped.
+            Ok(place) if duration_ms == 0 || place < duration_ms => place.max(1),
+            _ => 0,
+        }
     }
 }
 
@@ -480,6 +682,7 @@ mod tests {
                 ItemId("a1b2c3d4e5f60718".into()),
                 ItemId("0f1e2d3c4b5a6978".into()),
             ],
+            turn: None,
         };
         let text = position.encode();
         assert_eq!(
@@ -510,6 +713,187 @@ mod tests {
         ] {
             assert_eq!(Position::decode(text), None, "{text:?}");
         }
+    }
+
+    fn here(n: u32, doing: Doing, resume_s: u32) -> Here {
+        Here {
+            song: items(&[n]).pop(),
+            doing,
+            resume_s,
+        }
+    }
+
+    /// A position another device saved.
+    fn saved(n: u32, doing: Doing, since: u64, saved_at: u64) -> Position {
+        Position {
+            song: items(&[n]).pop(),
+            resume_s: 10,
+            saved_at,
+            marks: Vec::new(),
+            turn: Some(Turn { doing, since }),
+        }
+    }
+
+    /// Spotify took what `link` had to write.
+    fn write(link: &mut Link) -> Position {
+        let sent = link.pending.clone().expect("something to write");
+        assert!(!link.take(&sent, Some(&sent), true));
+        assert_eq!(link.pending, None);
+        sent
+    }
+
+    use Doing::{Paused, Playing, Stopped};
+
+    #[test]
+    fn a_description_tells_whose_turn_it_is_and_older_spotlesses_read_the_rest() {
+        let position = saved(3, Playing, 900, 1_000);
+        let text = position.describe();
+        assert_eq!(Position::from_description(&text), Some(position.clone()));
+        let last = text.split_whitespace().last().unwrap();
+        let older = Position { turn: None, ..position };
+        assert_eq!(Position::decode(last), Some(older.clone()));
+        assert_eq!(Position::from_description(&older.describe()), Some(older));
+        assert!(text.len() < 200, "a description takes 512");
+    }
+
+    #[test]
+    fn play_pressed_later_wins_over_a_position_saved_later() {
+        let first = saved(1, Playing, 100, 500);
+        let second = saved(2, Playing, 200, 200);
+        assert!(second.newer_than(&first) && !first.newer_than(&second));
+        // The same turn: the one saved later.
+        assert!(saved(1, Paused, 100, 501).newer_than(&first));
+        // One from before turns: the one saved later.
+        let old = Position { turn: None, ..saved(3, Playing, 0, 300) };
+        assert!(old.newer_than(&second) && first.newer_than(&old));
+    }
+
+    #[test]
+    fn a_song_playing_elsewhere_is_counted_on_to_its_end() {
+        let plays = saved(1, Playing, 100, 100);
+        assert_eq!(plays.place_ms(130, 200_000), 40_000);
+        assert_eq!(plays.place_ms(90, 200_000), 10_000, "a clock behind");
+        assert_eq!(plays.place_ms(400, 200_000), 0, "past its end");
+        assert_eq!(plays.place_ms(u64::MAX, 0), 0);
+        assert_eq!(saved(1, Paused, 100, 100).place_ms(130, 200_000), 10_000);
+        assert_eq!(saved(1, Stopped, 100, 100).place_ms(130, 200_000), 0);
+    }
+
+    #[test]
+    fn a_turn_is_written_as_it_starts_moves_on_and_pauses() {
+        let mut link = Link::default();
+        let (first, second) = (here(1, Playing, 0), here(2, Playing, 199));
+        let idle = here(1, Stopped, 0);
+        link.position = Some(saved(1, Stopped, 5, 5));
+        assert!(link.note(Some(&idle), &first, 100));
+        assert!(link.held);
+        assert_eq!(write(&mut link).turn, Some(Turn { doing: Playing, since: 100 }));
+        // Moving within the song writes nothing.
+        assert!(!link.note(Some(&first), &here(1, Playing, 150), 150));
+        // The next song: the same turn, from its start.
+        assert!(link.note(Some(&first), &second, 300));
+        let sent = write(&mut link);
+        assert_eq!((sent.resume_s, sent.saved_at), (0, 300));
+        assert_eq!(sent.turn, Some(Turn { doing: Playing, since: 100 }));
+        assert!(link.note(Some(&second), &here(2, Paused, 42), 342));
+        let sent = write(&mut link);
+        assert_eq!((sent.resume_s, sent.turn), (42, Some(Turn { doing: Paused, since: 100 })));
+        // Play again is another turn.
+        assert!(link.note(Some(&here(2, Paused, 42)), &here(2, Playing, 42), 400));
+        assert_eq!(write(&mut link).turn, Some(Turn { doing: Playing, since: 400 }));
+    }
+
+    #[test]
+    fn skipping_on_and_back_writes_nothing() {
+        let mut link = Link::default();
+        let (first, second) = (here(1, Playing, 0), here(2, Playing, 0));
+        link.note(None, &first, 100);
+        write(&mut link);
+        link.note(Some(&first), &second, 101);
+        assert!(link.pending.is_some());
+        link.note(Some(&second), &first, 102);
+        assert_eq!(link.pending, None);
+    }
+
+    #[test]
+    fn taken_over_a_device_writes_nothing_until_play_is_pressed() {
+        let mut link = Link::default();
+        link.note(None, &here(1, Playing, 0), 100);
+        write(&mut link);
+        assert!(link.take(&saved(5, Playing, 120, 120), None, true));
+        assert!(!link.held);
+        // Paused there, then songs chosen here while the other one plays.
+        assert!(!link.note(Some(&here(1, Playing, 0)), &here(5, Paused, 10), 121));
+        assert!(!link.note(Some(&here(5, Paused, 10)), &here(6, Stopped, 0), 122));
+        assert_eq!(link.pending, None);
+        // Play takes it back, though this device's clock is behind.
+        assert!(link.note(Some(&here(6, Stopped, 0)), &here(6, Playing, 0), 90));
+        assert!(link.pending.as_ref().unwrap().newer_than(&saved(5, Playing, 120, 130)));
+    }
+
+    #[test]
+    fn a_song_chosen_while_nothing_plays_is_written() {
+        let mut link = Link {
+            position: Some(saved(1, Paused, 100, 110)),
+            ..Link::default()
+        };
+        assert!(!link.note(Some(&here(1, Paused, 10)), &here(1, Stopped, 0), 120));
+        assert!(link.note(Some(&here(1, Stopped, 0)), &here(2, Stopped, 0), 130));
+        let chosen = write(&mut link);
+        // It's no turn: play pressed meanwhile, unknown here, wins.
+        assert!(saved(1, Playing, 125, 125).newer_than(&chosen));
+        assert!(!link.held);
+    }
+
+    #[test]
+    fn back_online_play_pressed_last_keeps_the_playlist() {
+        // Played offline since 100, moved on at 500.
+        let mut link = Link::default();
+        link.note(None, &here(1, Playing, 0), 100);
+        link.note(Some(&here(1, Playing, 0)), &here(2, Playing, 0), 500);
+        let mut other = link.clone();
+        assert!(!link.take(&saved(5, Playing, 90, 600), None, true));
+        assert!(link.held && link.pending.is_some());
+        assert!(other.take(&saved(5, Playing, 200, 200), None, true));
+        assert!(!other.held && other.pending.is_none());
+    }
+
+    #[test]
+    fn pressed_at_the_same_second_the_one_spotify_has_wins() {
+        let mut link = Link::default();
+        link.note(None, &here(1, Playing, 0), 100);
+        let sent = link.pending.clone();
+        assert!(link.take(&saved(5, Playing, 100, 100), sent.as_ref(), true));
+    }
+
+    #[test]
+    fn an_older_spotless_never_makes_this_one_write_its_song_again() {
+        let mut link = Link::default();
+        let playing = here(1, Playing, 0);
+        link.note(None, &playing, 100);
+        write(&mut link);
+        let old = Position { turn: None, ..saved(5, Playing, 0, 150) };
+        assert!(link.take(&old, None, true));
+        assert!(!link.note(Some(&playing), &playing, 160));
+        assert_eq!(link.pending, None);
+        // Its next song, and its pause, are.
+        assert!(link.note(Some(&playing), &here(2, Playing, 0), 300));
+        assert!(write(&mut link).newer_than(&old));
+    }
+
+    #[test]
+    fn ended_without_a_word_it_starts_paused_unless_another_played_since() {
+        let mut link = Link::default();
+        link.note(None, &here(1, Playing, 0), 100);
+        write(&mut link);
+        link.interrupted(&here(2, Paused, 30));
+        let pending = link.pending.clone().unwrap();
+        assert_eq!((pending.song.as_ref(), pending.resume_s), (items(&[2]).first(), 30));
+        assert!(pending.newer_than(link.position.as_ref().unwrap()));
+        assert!(link.take(&saved(5, Playing, 101, 101), None, false));
+        // Another's playing isn't this device's to end.
+        link.interrupted(&here(5, Paused, 10));
+        assert_eq!(link.pending, None);
     }
 
     #[test]

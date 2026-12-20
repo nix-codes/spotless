@@ -2,12 +2,14 @@
 //! when each is sent, and what comes back.
 //!
 //! A playlist's changes are sent once they rest, as they're saved, a sync
-//! at a time per playlist. On all devices, its position, the song alone,
-//! is written once a song has played a few seconds (skipping through
-//! songs writes only the one stopped at), as it's paused or stopped, and
-//! as the app is left; never when it's the song written last. Another
-//! device's newer position moves it, unless it plays here; paused here,
-//! it stops at the other device's song.
+//! at a time per playlist.
+//!
+//! On all devices, one device plays it at a time, and the others show it
+//! paused where that one is (the rules are [`Link::note`]'s and
+//! [`Link::take`]'s). Its position is written as play is pressed, as it's
+//! paused or stopped, once another song has played a few seconds (skipping
+//! through songs writes only the one stopped at), and as the app is left;
+//! never as the song is moved within, and seldom enough ([`position_wait`]).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,14 +17,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::Controller;
 use crate::action::SyncAction;
 use crate::backend::{Command, SessionState};
-use crate::model::sync::{EPOCH, ItemId, Link, Position, merge};
+use crate::model::sync::{Doing, EPOCH, Here, ItemId, Link, Position, merge};
 use crate::model::{AlbumRef, Entry, EntryId, Playlist, PlaylistId, TrackRef};
-use crate::playback::engine::Status;
+use crate::playback::engine::{PlayerSnapshot, Status};
 use crate::spotify::synced::{Changed, Done, Job};
 
-/// While a playlist on all devices plays, its position is written once it has
-/// stayed the same this long.
+/// While a playlist on all devices plays, another song is written once it
+/// has stayed the same this long.
 pub(super) const SETTLE: Duration = Duration::from_secs(10);
+
+/// At least this long between two positions written of a playlist, but to
+/// take it over from another device.
+pub(super) const GAP: Duration = Duration::from_secs(5);
+
+/// A position Spotify didn't take is sent again after this long.
+const RETRY: Duration = Duration::from_secs(60);
 
 /// How a playlist on Spotify stands, for its tab's mark.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,9 +50,17 @@ pub(super) struct Syncing {
     in_flight: bool,
     /// Another is due once it does.
     again: bool,
-    /// A position not written yet as it plays, and since when it's been
-    /// the one.
-    pub(super) moved: Option<(Position, Instant)>,
+    /// Where it was here when last looked at.
+    seen: Option<Here>,
+    /// When the position waiting to be written became the one.
+    pub(super) moved: Option<Instant>,
+    /// The position sent last, and when.
+    pub(super) sent: Option<(Position, Instant)>,
+    /// The app is being left: the position is written at once.
+    leaving: bool,
+    /// The song paused here, as another device plays it, was moved within:
+    /// Play goes on from there, not from where the other device is.
+    sought: bool,
 }
 
 /// A tab opened from the account's playlists, made local as its playlist
@@ -124,6 +141,10 @@ impl Controller {
             return;
         }
         syncing.in_flight = true;
+        if let Some(position) = &position {
+            syncing.sent = Some((position.clone(), Instant::now()));
+            syncing.leaving = false;
+        }
         // Someone else's sends nothing: none of its songs is new here.
         let followed = link.followed;
         let job = Job {
@@ -140,20 +161,26 @@ impl Controller {
         self.send(Command::Sync { list: id, job });
     }
 
-    /// Writes the positions that have played long enough to be due.
-    /// Returns how long until the next one is.
+    /// Writes the positions due. Returns how long until the next one is.
     pub(super) fn settle_tick(&mut self) -> Option<Duration> {
+        if let Some(id) = self.state.transport.playback.playing() {
+            self.note_position(id);
+        }
+        // Offline they wait for the connection, not for a time.
+        if !matches!(self.state.session, SessionState::Ready { .. }) {
+            return None;
+        }
         let mut due = Vec::new();
         let mut wait: Option<Duration> = None;
-        for (&id, syncing) in &self.syncing {
-            let Some((_, since)) = &syncing.moved else {
+        for id in self.synced_ids() {
+            // Once it answers, what is due is sent.
+            if self.syncing.get(&id).is_some_and(|syncing| syncing.in_flight) {
                 continue;
-            };
-            match SETTLE.checked_sub(since.elapsed()) {
-                Some(left) if !left.is_zero() => {
-                    wait = Some(wait.map_or(left, |wait| wait.min(left)));
-                }
-                _ => due.push(id),
+            }
+            match self.position_wait(id) {
+                Some(Duration::ZERO) => due.push(id),
+                Some(left) => wait = Some(wait.map_or(left, |wait| wait.min(left))),
+                None => {}
             }
         }
         for id in due {
@@ -162,46 +189,160 @@ impl Controller {
         wait
     }
 
-    /// Playlist `id`'s position, if it's to be written now.
-    fn position_due(&mut self, id: PlaylistId, leaving: bool) -> Option<Position> {
-        // Kept again below only while it waits to be written.
-        let moved = self
-            .syncing
-            .get_mut(&id)
-            .and_then(|syncing| syncing.moved.take());
-        let list = self.state.library.get(id)?;
-        let link = list.sync.as_ref()?;
-        if !link.keeps_position() {
+    /// Where playlist `id` is here, while that can be told.
+    fn here(&self, id: PlaylistId) -> Option<Here> {
+        let state = &self.state;
+        let list = state.library.get(id)?;
+        if state.transport.playing_list() == Some(id) {
+            // Loading, as it's skipped to, counts as playing.
+            let doing = match state.player.status {
+                Status::Paused => Doing::Paused,
+                _ => Doing::Playing,
+            };
+            return list.here(doing, state.player.position_now());
+        }
+        // Waiting for the connection it goes on by itself: play isn't
+        // pressed again.
+        if state.offline && state.transport.playback.playing() == Some(id) {
             return None;
         }
+        let doing = match list.resume_ms {
+            0 => Doing::Stopped,
+            _ => Doing::Paused,
+        };
+        list.here(doing, list.resume_ms)
+    }
+
+    /// Takes note of where playlist `id` is, for what there is to write of
+    /// it, if it's on all devices.
+    fn note_position(&mut self, id: PlaylistId) {
+        let Some(here) = self.here(id) else { return };
+        let list = self.state.library.get_mut(id);
+        let Some(link) = list.and_then(|list| list.sync.as_mut()) else {
+            return;
+        };
         // Not before Spotify's has been read: until then it isn't where
         // the playlist is up to, but where an empty tab is.
-        if link.revision.is_empty() {
-            return None;
+        if !link.keeps_position() || link.revision.is_empty() {
+            return;
         }
-        let position = list.position(saved_now())?;
-        if link
-            .position
-            .as_ref()
-            .is_some_and(|known| known.same_song(&position))
-        {
-            return None;
+        let syncing = self.syncing.entry(id).or_default();
+        if link.note(syncing.seen.as_ref(), &here, saved_now()) {
+            syncing.moved = link.pending.is_some().then(Instant::now);
         }
-        // A song still loading, as it's skipped to, waits as one playing.
-        let playing = self.state.transport.playing_list() == Some(id)
-            && matches!(self.state.player.status, Status::Playing | Status::Loading);
-        if leaving || !playing {
-            return Some(position);
+        syncing.seen = Some(here);
+    }
+
+    /// Takes note of where every playlist on all devices is, for the files.
+    pub(super) fn note_positions(&mut self) {
+        for id in self.synced_ids() {
+            self.note_position(id);
         }
-        let since = match moved {
-            Some((waiting, since)) if waiting.same_song(&position) => since,
-            _ => Instant::now(),
+    }
+
+    /// How long until playlist `id`'s position is to be written; None with
+    /// nothing to write.
+    fn position_wait(&self, id: PlaylistId) -> Option<Duration> {
+        let link = self.state.library.get(id)?.sync.as_ref()?;
+        let pending = link.pending.as_ref().filter(|_| link.keeps_position())?;
+        let Some(syncing) = self.syncing.get(&id) else {
+            return Some(Duration::ZERO);
         };
-        if since.elapsed() >= SETTLE {
-            return Some(position);
+        if syncing.leaving {
+            return Some(Duration::ZERO);
         }
-        self.syncing.entry(id).or_default().moved = Some((position, since));
-        None
+        let turn = |position: &Position| position.turn.map(|turn| turn.since);
+        let known = link.position.as_ref().and_then(turn);
+        let sent = syncing.sent.as_ref();
+        let left = |wait: Duration, since: Instant| wait.saturating_sub(since.elapsed());
+        if let Some((_, at)) = sent.filter(|(position, _)| position == pending) {
+            return Some(left(RETRY, *at));
+        }
+        let sent_turn = sent.and_then(|(position, _)| turn(position));
+        let gap = match sent {
+            // Another device's turn came since: it's taken over at once.
+            Some(_) if known != sent_turn => Duration::ZERO,
+            Some((_, at)) => left(GAP, *at),
+            None => Duration::ZERO,
+        };
+        // Another song of the same turn.
+        let goes_on = pending.plays() && [known, sent_turn].contains(&turn(pending));
+        let settle = match syncing.moved {
+            Some(moved) if goes_on => left(SETTLE, moved),
+            _ => Duration::ZERO,
+        };
+        Some(gap.max(settle))
+    }
+
+    /// Playlist `id`'s position, if it's to be written now.
+    fn position_due(&mut self, id: PlaylistId, leaving: bool) -> Option<Position> {
+        self.note_position(id);
+        if leaving {
+            self.syncing.entry(id).or_default().leaving = true;
+        }
+        self.position_wait(id).filter(Duration::is_zero)?;
+        self.state.library.get(id)?.sync.as_ref()?.pending.clone()
+    }
+
+    /// Play is about to go on with playlist `id`: paused as another device
+    /// plays it, it goes on from where that one is by now.
+    pub(super) fn catch_up(&mut self, id: PlaylistId) {
+        if self.syncing.get(&id).is_some_and(|syncing| syncing.sought) {
+            return;
+        }
+        let Some(list) = self.state.library.get_mut(id) else {
+            return;
+        };
+        let Some(link) = list.sync.as_ref().filter(|link| !link.held) else {
+            return;
+        };
+        let theirs = link.position.clone().filter(Position::plays);
+        let song = list.cursor().and_then(|cursor| list.get(cursor)?.item.clone());
+        if let Some(theirs) = theirs.filter(|theirs| song.is_some() && theirs.song == song) {
+            list.set_position(&theirs, saved_now());
+        }
+    }
+
+    /// The song playlist `id` waits paused at was moved within.
+    pub(super) fn sought(&mut self, id: PlaylistId) {
+        self.syncing.entry(id).or_default().sought = true;
+    }
+
+    /// Goes where another device is with playlist `id`: it stops here, as
+    /// only one plays it, and shows paused where that one is.
+    fn follow(&mut self, id: PlaylistId, theirs: &Position) {
+        let state = &mut self.state;
+        let loaded = state.transport.playing_list() == Some(id);
+        let paused = state.player.status == Status::Paused;
+        if theirs.turn.is_none() && loaded {
+            // From a Spotless before turns, which doesn't stop for this
+            // one: what plays here plays on, and one paused stops only if
+            // that one moved on.
+            let moved = |list: &Playlist| moves(list, theirs);
+            if !paused || !state.library.get(id).is_some_and(moved) {
+                return;
+            }
+        }
+        let waits = state.offline && state.transport.playback.playing() == Some(id);
+        if loaded || waits {
+            if !paused || waits {
+                state.notice = Some("Paused: playing on another device.".into());
+            }
+            let requests = state.transport.stop(&mut state.library);
+            state.offline = false;
+            state.player = PlayerSnapshot::default();
+            self.resuming = false;
+            self.carry_out(requests);
+        }
+        if let Some(list) = self.state.library.get_mut(id) {
+            list.set_position(theirs, saved_now());
+        }
+        let here = self.here(id);
+        let syncing = self.syncing.entry(id).or_default();
+        syncing.seen = here;
+        syncing.moved = None;
+        syncing.sought = false;
+        self.mark_unsaved();
     }
 
     /// Takes in a sync's answer: the songs as Spotify has them now, with
@@ -223,8 +364,8 @@ impl Controller {
             }
         };
         let state = &mut self.state;
-        let playing_here = state.transport.playing_list() == Some(id);
-        let paused_here = playing_here && state.player.status == Status::Paused;
+        let sounding = state.transport.playing_list() == Some(id)
+            && state.player.status != Status::Paused;
         let library = &mut state.library;
         let Some(list) = library.get_mut(id) else {
             return;
@@ -324,35 +465,18 @@ impl Controller {
         link.base = remote;
         link.revision = ItemId::from_bytes(&done.remote.revision).0;
 
-        // The position: Spotify's, if newer, unless it plays here. Paused
-        // here on another song, it stops there: another device has moved
-        // on since.
-        let mut stop_at = None;
-        if let Some(theirs) = done.position.filter(|_| link.keeps_position()) {
-            let newer = link
-                .position
-                .as_ref()
-                .is_none_or(|known| theirs.saved_at > known.saved_at);
-            if newer {
-                link.position = Some(theirs.clone());
-                if !playing_here {
-                    // Even at the same song: it shows stopped, not paused
-                    // where it was here.
-                    list.set_position(&theirs);
-                } else if paused_here && moves(list, &theirs) {
-                    stop_at = Some(theirs);
-                }
-            }
+        let sent = (self.syncing.get(&id))
+            .and_then(|syncing| syncing.sent.as_ref())
+            .map(|(position, _)| position);
+        let theirs = (done.position)
+            .filter(|_| link.keeps_position())
+            .filter(|theirs| link.take(theirs, sent, sounding));
+        if let Some(theirs) = theirs {
+            self.follow(id, &theirs);
         }
 
-        let mut requests = Vec::new();
-        if let Some(theirs) = stop_at {
-            requests = state.transport.stop(&mut state.library);
-            if let Some(list) = state.library.get_mut(id) {
-                list.set_position(&theirs);
-            }
-        }
-        requests.extend(state.transport.edited(&mut state.library, id));
+        let state = &mut self.state;
+        let requests = state.transport.edited(&mut state.library, id);
         self.carry_out(requests);
         self.state.sync.insert(id, SyncStatus::UpToDate);
         self.sync_if_due(id, false, again);
@@ -732,7 +856,6 @@ impl Controller {
     }
 }
 
-/// Seconds since [`EPOCH`], as a position is saved at.
 /// Whether `position` is on another song of `list` than its cursor's.
 fn moves(list: &Playlist, position: &Position) -> bool {
     let here = list.cursor().and_then(|cursor| list.get(cursor)?.item.clone());
@@ -740,7 +863,8 @@ fn moves(list: &Playlist, position: &Position) -> bool {
         && (list.entries().iter()).any(|entry| entry.item.is_some() && entry.item == position.song)
 }
 
-fn saved_now() -> u64 {
+/// Seconds since [`EPOCH`], as a position is saved at.
+pub(super) fn saved_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |t| t.as_secs())

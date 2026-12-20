@@ -14,7 +14,7 @@ pub(crate) use order::Snapshot;
 pub use order::{Order, SortHeaders};
 
 use super::song::SongUri;
-use super::sync::{ItemId, Link, Position};
+use super::sync::{Doing, Here, ItemId, Link, Position};
 
 /// Unique for the app's lifetime and persisted, so the same song added twice
 /// is two entries.
@@ -531,33 +531,35 @@ impl Playlist {
         }
     }
 
-    /// Where it's up to, saved at `saved_at`: its song, without Q marks,
-    /// which stay on the device. None while its song isn't on Spotify yet.
-    pub(crate) fn position(&self, saved_at: u64) -> Option<Position> {
+    /// Where it is on this device, `doing` this, `at_ms` into its song. None
+    /// while its song isn't on Spotify yet.
+    pub(crate) fn here(&self, doing: Doing, at_ms: u32) -> Option<Here> {
         let song = match self.cursor {
             Some(cursor) => Some(self.get(cursor)?.item.clone()?),
             None => None,
         };
-        Some(Position {
-            resume_s: 0,
+        Some(Here {
             song,
-            saved_at,
-            marks: Vec::new(),
+            doing,
+            resume_s: match doing {
+                Doing::Stopped => 0,
+                _ => at_ms / 1_000,
+            },
         })
     }
 
-    /// Goes to `position`'s song, stopped, if it's here; the Q marks here
-    /// stay as they are.
-    pub(crate) fn set_position(&mut self, position: &Position) {
+    /// Goes to `position`'s song, if it's here: paused where it is at
+    /// `now`, or stopped. The Q marks here stay as they are.
+    pub(crate) fn set_position(&mut self, position: &Position, now: u64) {
         let found = self
             .entries
             .iter()
             .find(|entry| entry.item.is_some() && entry.item == position.song)
-            .map(|entry| entry.id);
-        if let Some(cursor) = found {
+            .map(|entry| (entry.id, entry.track.duration_ms));
+        if let Some((cursor, duration_ms)) = found {
             self.cursor = Some(cursor);
             self.detached = false;
-            self.resume_ms = 0;
+            self.resume_ms = position.place_ms(now, duration_ms);
         }
     }
 

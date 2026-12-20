@@ -64,6 +64,11 @@ impl Controller {
             .waiting()
             .is_some_and(|(_, waiting)| waiting.status == Status::Paused);
         let viewed = self.state.local_viewed();
+        if !self.state.transport.active()
+            && matches!(action, PlaybackAction::Play | PlaybackAction::TogglePause)
+        {
+            self.catch_up(viewed);
+        }
         let state = &mut self.state;
         let library = &mut state.library;
         let requests = match action {
@@ -72,6 +77,7 @@ impl Controller {
                     // At 0 it would show stopped.
                     list.resume_ms = ms.max(1);
                 }
+                self.sought(viewed);
                 return self.mark_unsaved();
             }
             PlaybackAction::Seek(ms) => return self.send(Command::Seek(ms)),

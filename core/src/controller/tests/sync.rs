@@ -1,7 +1,8 @@
 //! Playlists on Spotify.
 
 use super::*;
-use crate::model::sync::{ItemId, Link, Position};
+use crate::controller::sync::{GAP, SETTLE};
+use crate::model::sync::{Doing, ItemId, Link, Position, Turn};
 use crate::spotify::synced::{Changed, Done, Job, Remote};
 
 const URI: &str = "spotify:playlist:gym";
@@ -133,6 +134,7 @@ fn songs_from_another_device_arrive_with_its_newer_position() {
         resume_s: 30,
         saved_at: u64::MAX / 2,
         marks: vec![item(2)],
+        turn: None,
     };
     let mut answer = done(&job, &[1, 3, 2], Some(theirs));
     answer.tracks = vec![(item(3), Some(entry(3).track))];
@@ -221,33 +223,363 @@ fn renamed_here_or_there_the_name_follows() {
     );
 }
 
-#[test]
-fn a_song_playing_is_written_once_it_has_played_a_few_seconds() {
-    let mut rig = Rig::new("sync-settle");
-    let list = synced_gym(&mut rig);
-    jobs(&mut rig);
-    let second = rig.controller.state().library.get(list).unwrap().entries()[1].id;
-    // Still loading as it saves, it waits all the same.
-    rig.controller
-        .apply(PlaybackAction::PlayEntry(list, second));
-    assert_eq!(rig.controller.state().player.status, Status::Loading);
-    rig.controller.unsaved = Some(Instant::now() - SAVE_DELAY);
-    assert!(
-        rig.controller
-            .tick()
-            .is_some_and(|wait| wait <= crate::controller::sync::SETTLE)
-    );
-    assert!(jobs(&mut rig).is_empty(), "not as it starts");
+/// As if `by` had gone by since the positions of `list` last changed and
+/// were last sent.
+fn later(rig: &mut Rig, list: PlaylistId, by: Duration) {
+    let syncing = rig.controller.syncing.get_mut(&list).unwrap();
+    if let Some(moved) = &mut syncing.moved {
+        *moved -= by;
+    }
+    if let Some((_, sent)) = &mut syncing.sent {
+        *sent -= by;
+    }
+}
+
+/// The player says this of the song loaded, `at_ms` into it.
+fn player_at(rig: &mut Rig, status: Status, at_ms: u32) {
     rig.tell(Event::Player(PlayerSnapshot {
-        status: Status::Playing,
+        status,
+        position_ms: at_ms,
         ..PlayerSnapshot::default()
     }));
-    let syncing = rig.controller.syncing.get_mut(&list).unwrap();
-    syncing.moved.as_mut().unwrap().1 -= crate::controller::sync::SETTLE;
+}
+
+fn play_song(rig: &mut Rig, list: PlaylistId, n: usize) {
+    let song = rig.controller.state().library.get(list).unwrap().entries()[n - 1].id;
+    rig.controller.apply(PlaybackAction::PlayEntry(list, song));
+    player_at(rig, Status::Playing, 0);
+}
+
+/// The positions written as of now, each taken by Spotify.
+fn written(rig: &mut Rig, list: PlaylistId) -> Vec<Position> {
+    let mut written = Vec::new();
+    loop {
+        rig.controller.tick();
+        let sent = jobs(rig);
+        if sent.is_empty() {
+            return written;
+        }
+        for job in sent {
+            written.extend(job.position.clone());
+            let position = job.position.clone();
+            rig.tell(Event::Synced {
+                list,
+                result: Ok(done(&job, &[1, 2], position)),
+            });
+        }
+    }
+}
+
+fn doing(position: &Position) -> Doing {
+    position.turn.expect("a turn").doing
+}
+
+#[test]
+fn play_is_written_at_once_and_the_next_song_once_it_has_played_a_few_seconds() {
+    let mut rig = Rig::new("sync-settle");
+    let list = synced_gym(&mut rig);
+    play_song(&mut rig, list, 1);
+    later(&mut rig, list, GAP);
+    let wrote = written(&mut rig, list);
+    assert_eq!(wrote.len(), 1);
+    assert_eq!(
+        (wrote[0].song.clone(), doing(&wrote[0])),
+        (Some(item(1)), Doing::Playing)
+    );
+    play_song(&mut rig, list, 2);
+    assert!(written(&mut rig, list).is_empty(), "not as it starts");
+    later(&mut rig, list, GAP);
+    assert!(written(&mut rig, list).is_empty(), "nor skipping through");
+    assert!(rig.controller.tick().is_some_and(|wait| wait <= SETTLE));
+    later(&mut rig, list, SETTLE);
+    let wrote = written(&mut rig, list);
+    assert_eq!(wrote.len(), 1);
+    assert_eq!(wrote[0].song, Some(item(2)));
+}
+
+#[test]
+fn moving_within_the_song_writes_nothing() {
+    let mut rig = Rig::new("sync-seek");
+    let list = synced_gym(&mut rig);
+    play_song(&mut rig, list, 1);
+    later(&mut rig, list, GAP);
+    written(&mut rig, list);
+    for at in [60_000, 5_000, 90_000] {
+        rig.controller.apply(PlaybackAction::Seek(at));
+        player_at(&mut rig, Status::Playing, at);
+        later(&mut rig, list, SETTLE * 10);
+        rig.controller.unsaved = Some(Instant::now() - SAVE_DELAY);
+        assert!(written(&mut rig, list).is_empty());
+    }
+    // It goes along with the pause.
+    rig.controller.apply(PlaybackAction::TogglePause);
+    player_at(&mut rig, Status::Paused, 90_000);
+    let wrote = written(&mut rig, list);
+    assert_eq!((wrote[0].resume_s, doing(&wrote[0])), (90, Doing::Paused));
+}
+
+#[test]
+fn play_and_pause_over_and_over_are_written_seldom() {
+    let mut rig = Rig::new("sync-toggle");
+    let list = synced_gym(&mut rig);
+    play_song(&mut rig, list, 1);
+    later(&mut rig, list, GAP);
+    assert_eq!(written(&mut rig, list).len(), 1);
+    for _ in 0..10 {
+        player_at(&mut rig, Status::Paused, 1_000);
+        assert!(written(&mut rig, list).is_empty());
+        player_at(&mut rig, Status::Playing, 1_000);
+        assert!(written(&mut rig, list).is_empty());
+    }
+    player_at(&mut rig, Status::Paused, 1_000);
+    assert!(written(&mut rig, list).is_empty());
+    later(&mut rig, list, GAP);
+    let wrote = written(&mut rig, list);
+    assert_eq!(wrote.len(), 1);
+    assert_eq!(doing(&wrote[0]), Doing::Paused);
+}
+
+#[test]
+fn a_position_spotify_doesnt_take_isnt_sent_again_at_once() {
+    let mut rig = Rig::new("sync-refused");
+    let list = synced_gym(&mut rig);
+    play_song(&mut rig, list, 2);
+    later(&mut rig, list, GAP);
     rig.controller.tick();
-    let job = jobs(&mut rig).pop().expect("written once settled");
-    assert_eq!(job.position.unwrap().song, Some(item(2)));
-    assert!(rig.controller.syncing[&list].moved.is_none());
+    let job = jobs(&mut rig).pop().expect("play");
+    assert!(job.position.is_some());
+    // Its metadata playlist couldn't be read.
+    rig.tell(Event::Synced {
+        list,
+        result: Ok(done(&job, &[1, 2], None)),
+    });
+    assert!(written(&mut rig, list).is_empty());
+    later(&mut rig, list, SETTLE);
+    assert!(written(&mut rig, list).is_empty());
+    later(&mut rig, list, Duration::from_secs(60));
+    assert_eq!(written(&mut rig, list).len(), 1);
+}
+
+#[test]
+fn closing_the_app_leaves_it_paused_where_it_was() {
+    let mut rig = Rig::new("sync-close");
+    let list = synced_gym(&mut rig);
+    play_song(&mut rig, list, 2);
+    player_at(&mut rig, Status::Playing, 42_000);
+    rig.controller.close();
+    let job = jobs(&mut rig).pop().expect("written as it closes");
+    let position = job.position.unwrap();
+    assert_eq!(
+        (position.song.clone(), position.resume_s, doing(&position)),
+        (Some(item(2)), 42, Doing::Paused)
+    );
+}
+
+#[test]
+fn in_the_background_it_plays_on() {
+    let mut rig = Rig::new("sync-background");
+    let list = synced_gym(&mut rig);
+    play_song(&mut rig, list, 2);
+    rig.controller.save();
+    let job = jobs(&mut rig).pop().expect("written at once");
+    assert_eq!(doing(&job.position.unwrap()), Doing::Playing);
+    assert_eq!(rig.controller.state().transport.playing_list(), Some(list));
+}
+
+/// A device, and Spotify's copy of Gym's position that it shares.
+fn exchange(devices: &mut [(&mut Rig, PlaylistId)], spotify: &mut Option<Position>) -> usize {
+    let mut writes = 0;
+    for _ in 0..20 {
+        let before = spotify.clone();
+        for (rig, list) in devices.iter_mut() {
+            rig.controller.tick();
+            for job in jobs(rig) {
+                if let Some(position) = &job.position
+                    && spotify.as_ref().is_none_or(|now| position.newer_than(now))
+                {
+                    *spotify = Some(position.clone());
+                    writes += 1;
+                }
+                rig.tell(Event::Synced {
+                    list: *list,
+                    result: Ok(done(&job, &[1, 2], spotify.clone())),
+                });
+            }
+        }
+        if *spotify == before {
+            return writes;
+        }
+        for (rig, _) in devices.iter_mut() {
+            rig.tell(Event::PlaylistChanged(Changed {
+                uri: GYM_META.into(),
+                revision: vec![9],
+            }));
+        }
+    }
+    panic!("they never stop writing");
+}
+
+fn sounds(rig: &Rig, list: PlaylistId) -> bool {
+    let state = rig.controller.state();
+    state.transport.playing_list() == Some(list) && state.player.status != Status::Paused
+}
+
+#[test]
+fn play_on_one_device_pauses_the_other_at_its_song_and_back() {
+    let mut a = Rig::new("sync-turns-a");
+    let mut b = Rig::new("sync-turns-b");
+    let (in_a, in_b) = (synced_gym(&mut a), synced_gym(&mut b));
+    let mut spotify = None;
+    later(&mut a, in_a, SETTLE);
+    later(&mut b, in_b, SETTLE);
+
+    play_song(&mut a, in_a, 1);
+    assert_eq!(exchange(&mut [(&mut a, in_a), (&mut b, in_b)], &mut spotify), 1);
+    assert!(sounds(&a, in_a) && !sounds(&b, in_b));
+    // Shown paused there.
+    let shown = b.controller.state().now_playing();
+    assert_eq!(shown.status, Status::Paused);
+
+    play_song(&mut b, in_b, 2);
+    assert_eq!(exchange(&mut [(&mut a, in_a), (&mut b, in_b)], &mut spotify), 1);
+    assert!(!sounds(&a, in_a) && sounds(&b, in_b));
+    assert_eq!(cursor_title(&a, in_a), "Song 2");
+    assert!(a.sent().iter().any(|c| matches!(c, Command::Player(Request::Stop))));
+    let notice = a.controller.state().notice.clone();
+    assert_eq!(notice.as_deref(), Some("Paused: playing on another device."));
+
+    // However long both wait, neither writes again.
+    for _ in 0..5 {
+        later(&mut a, in_a, SETTLE * 10);
+        later(&mut b, in_b, SETTLE * 10);
+        assert_eq!(exchange(&mut [(&mut a, in_a), (&mut b, in_b)], &mut spotify), 0);
+    }
+
+    // B pauses: A shows it paused there, and Play goes on from there.
+    b.controller.apply(PlaybackAction::TogglePause);
+    player_at(&mut b, Status::Paused, 61_000);
+    assert_eq!(exchange(&mut [(&mut a, in_a), (&mut b, in_b)], &mut spotify), 1);
+    let gym = a.controller.state().library.get(in_a).unwrap();
+    assert_eq!(gym.resume_ms, 61_000);
+    a.sent();
+    a.controller.apply(PlaybackAction::Play);
+    assert!(a.sent().iter().any(|c| matches!(
+        c,
+        Command::Player(Request::Load { position_ms: 61_000, .. })
+    )));
+    assert_eq!(exchange(&mut [(&mut a, in_a), (&mut b, in_b)], &mut spotify), 1);
+    assert!(sounds(&a, in_a));
+    assert_eq!(b.controller.state().transport.playing_list(), None);
+}
+
+#[test]
+fn play_goes_on_from_where_the_other_device_is_by_then() {
+    let mut rig = Rig::new("sync-catch-up");
+    let list = synced_gym(&mut rig);
+    let now = super::super::sync::saved_now();
+    let turn = Some(Turn {
+        doing: Doing::Playing,
+        since: now + 5,
+    });
+    let theirs = Position {
+        song: Some(item(2)),
+        resume_s: 0,
+        saved_at: now + 5,
+        marks: Vec::new(),
+        turn,
+    };
+    arrives(&mut rig, list, theirs);
+    // Heard a while ago: they're 30 seconds in by now.
+    let link = rig.controller.state.library.get_mut(list).unwrap().sync.as_mut();
+    link.unwrap().position.as_mut().unwrap().saved_at = now - 30;
+    let again = |rig: &mut Rig| {
+        rig.sent();
+        rig.controller.apply(PlaybackAction::TogglePause);
+        let sent = rig.sent();
+        sent.iter().find_map(|command| match command {
+            Command::Player(Request::Load { position_ms, .. }) => Some(*position_ms),
+            _ => None,
+        })
+    };
+    let at = again(&mut rig).expect("plays");
+    assert!((30_000..35_000).contains(&at), "{at}");
+}
+
+#[test]
+fn moved_within_while_paused_it_plays_from_there() {
+    let mut rig = Rig::new("sync-sought");
+    let list = synced_gym(&mut rig);
+    let now = super::super::sync::saved_now();
+    let theirs = Position {
+        song: Some(item(2)),
+        resume_s: 20,
+        saved_at: now + 5,
+        marks: Vec::new(),
+        turn: Some(Turn {
+            doing: Doing::Playing,
+            since: now + 5,
+        }),
+    };
+    arrives(&mut rig, list, theirs);
+    rig.controller.apply(PlaybackAction::Seek(90_000));
+    rig.sent();
+    rig.controller.apply(PlaybackAction::TogglePause);
+    assert!(rig.sent().iter().any(|c| matches!(
+        c,
+        Command::Player(Request::Load { position_ms: 90_000, .. })
+    )));
+}
+
+#[test]
+fn another_playlist_playing_here_plays_on() {
+    let mut rig = Rig::new("sync-other-list");
+    let list = synced_gym(&mut rig);
+    rig.controller
+        .apply(PlaylistsAction::NewPlaylistWith(tracks([3, 4])));
+    let other = rig.controller.state().viewed;
+    play_song(&mut rig, other, 1);
+    let theirs = Position {
+        song: Some(item(2)),
+        resume_s: 20,
+        saved_at: u64::MAX / 2,
+        marks: Vec::new(),
+        turn: Some(Turn {
+            doing: Doing::Playing,
+            since: u64::MAX / 2,
+        }),
+    };
+    arrives(&mut rig, list, theirs);
+    assert!(sounds(&rig, other));
+    assert_eq!(cursor_title(&rig, list), "Song 2");
+}
+
+#[test]
+fn waiting_for_the_connection_it_doesnt_go_on_once_another_device_plays() {
+    let mut rig = Rig::new("sync-offline-taken");
+    let list = synced_gym(&mut rig);
+    play_song(&mut rig, list, 1);
+    later(&mut rig, list, GAP);
+    written(&mut rig, list);
+    rig.tell(Event::Cut { position_ms: 9_000 });
+    assert!(rig.controller.state().offline);
+    // It isn't a pause: it goes on by itself.
+    later(&mut rig, list, SETTLE);
+    assert!(written(&mut rig, list).is_empty());
+    let theirs = Position {
+        song: Some(item(2)),
+        resume_s: 20,
+        saved_at: u64::MAX / 2,
+        marks: Vec::new(),
+        turn: Some(Turn {
+            doing: Doing::Playing,
+            since: u64::MAX / 2,
+        }),
+    };
+    arrives(&mut rig, list, theirs);
+    assert!(!rig.controller.state().offline);
+    rig.sent();
+    rig.tell(Event::Reconnected);
+    assert!(!rig.sent().iter().any(|c| matches!(c, Command::Player(Request::Load { .. }))));
 }
 
 #[test]
@@ -284,7 +616,7 @@ fn stopping_writes_the_song_at_once() {
         .apply(PlaybackAction::PlayEntry(list, second));
     rig.controller.apply(PlaybackAction::Stop);
     rig.tell(Event::Player(PlayerSnapshot::default()));
-    rig.controller.unsaved = Some(Instant::now() - SAVE_DELAY);
+    later(&mut rig, list, GAP);
     rig.controller.tick();
     let job = jobs(&mut rig).pop().expect("written as it stops");
     assert_eq!(job.position.unwrap().song, Some(item(2)));
@@ -309,19 +641,25 @@ fn first_song_here(rig: &mut Rig, list: PlaylistId, status: Status) {
     rig.sent();
 }
 
-/// Another device writes, later, that Gym is up to song `n`.
+/// A Spotless before turns writes, later, that Gym is up to song `n`.
 fn another_device_at(rig: &mut Rig, list: PlaylistId, n: u64) {
-    rig.tell(Event::PlaylistChanged(Changed {
-        uri: GYM_META.into(),
-        revision: vec![9],
-    }));
-    let job = jobs(rig).pop().expect("read again");
     let theirs = Position {
         song: Some(item(n)),
         resume_s: 0,
         saved_at: u64::MAX / 2,
         marks: Vec::new(),
+        turn: None,
     };
+    arrives(rig, list, theirs);
+}
+
+/// Another device wrote this position.
+fn arrives(rig: &mut Rig, list: PlaylistId, theirs: Position) {
+    rig.tell(Event::PlaylistChanged(Changed {
+        uri: GYM_META.into(),
+        revision: vec![9],
+    }));
+    let job = jobs(rig).pop().expect("read again");
     rig.tell(Event::Synced {
         list,
         result: Ok(done(&job, &[1, 2], Some(theirs))),
@@ -371,6 +709,14 @@ fn playing_here_it_keeps_its_song_whatever_another_device_wrote() {
     assert!(!rig.sent().iter().any(|c| matches!(c, Command::Player(Request::Stop))));
     assert_eq!(rig.controller.state().transport.playing_list(), Some(list));
     assert_eq!(cursor_title(&rig, list), "Song 1");
+    // Nor does it write its song over that one's, over and over.
+    later(&mut rig, list, GAP);
+    written(&mut rig, list);
+    for _ in 0..3 {
+        another_device_at(&mut rig, list, 2);
+        later(&mut rig, list, SETTLE * 10);
+        assert!(written(&mut rig, list).is_empty());
+    }
 }
 
 #[test]
@@ -556,6 +902,7 @@ fn open_gym(rig: &mut Rig) -> PlaylistId {
         resume_s: 0,
         saved_at: u64::MAX / 2,
         marks: Vec::new(),
+        turn: None,
     };
     let mut answer = done(&job, &[1, 2], Some(theirs));
     answer.tracks = vec![

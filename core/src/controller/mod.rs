@@ -43,6 +43,7 @@ use crate::images::Cover;
 use crate::lastfm::LastFmState;
 use crate::listenbrainz::{ListenBrainzState, Loved, LovedSong};
 use crate::scrobbling::Lamp;
+use crate::model::sync::Doing;
 use crate::model::catalog::Place;
 use crate::model::{Playback, Playlist, PlaylistId, TrackRef};
 use crate::paths::Paths;
@@ -215,6 +216,17 @@ impl Controller {
         started: anyhow::Result<Backend>,
     ) -> Self {
         let (mut library, tabs) = store::load_library(&paths);
+        for list in library.playlists_mut() {
+            let doing = match list.resume_ms {
+                0 => Doing::Stopped,
+                _ => Doing::Paused,
+            };
+            if let Some(here) = list.here(doing, list.resume_ms)
+                && let Some(link) = &mut list.sync
+            {
+                link.interrupted(&here);
+            }
+        }
         let history = store::load_history(&paths);
         let viewed = tabs.viewed.or(tabs.playing).unwrap_or(library.first());
         let mut playback = Playback::new(seed());

@@ -202,7 +202,7 @@ pub struct Job {
     pub local: Vec<(EntryId, Option<ItemId>, String)>,
     /// A name to give it, renamed here.
     pub rename: Option<String>,
-    /// A position to write, unless Spotify's is newer or says the same.
+    /// A position to write, unless Spotify's is newer.
     pub position: Option<Position>,
     /// Where the position is kept: its metadata playlist, on all devices.
     /// None: it isn't kept.
@@ -295,9 +295,7 @@ pub async fn sync(session: &Session, job: Job) -> Result<Done> {
     let theirs = (meta.as_ref()).and_then(|meta| Position::from_description(&meta.description));
     let mut position_after = theirs.clone();
     if let Some(position) = job.position {
-        let newer = theirs.as_ref().is_none_or(|theirs| {
-            position.saved_at > theirs.saved_at && !position.same_song(theirs)
-        });
+        let newer = (theirs.as_ref()).is_none_or(|theirs| position.newer_than(theirs));
         match (&job.meta, &meta) {
             (Some(uri), Some(meta)) if newer => {
                 let describe = [Edit::Describe(position.describe())];
