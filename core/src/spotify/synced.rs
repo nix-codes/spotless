@@ -2,6 +2,8 @@
 //! their songs' IDs, changed a few edits at a time on the revision they
 //! were read at, and followed as Spotify tells of changes.
 
+use std::collections::{HashMap, HashSet};
+
 use anyhow::{Context, Result, bail};
 use futures_util::{Stream, StreamExt};
 use librespot_core::dealer::protocol::Message as DealerMessage;
@@ -234,7 +236,7 @@ pub async fn sync(session: &Session, job: Job) -> Result<Done> {
         .map(|(id, item, _)| (*id, item.clone()))
         .collect();
     let merged = merge(&job.base, &rows, &remote_items);
-    let new_uri: std::collections::HashMap<EntryId, &str> = job
+    let new_uri: HashMap<EntryId, &str> = job
         .local
         .iter()
         .map(|(id, _, uri)| (*id, uri.as_str()))
@@ -335,43 +337,22 @@ pub async fn sync(session: &Session, job: Job) -> Result<Done> {
         read(session, &job.uri).await?
     };
 
-    // The songs added get the IDs Spotify gave them: where the merge put
-    // them, or else the first not taken of the same track.
-    let before: std::collections::HashSet<&ItemId> = remote_items.iter().collect();
-    let mut taken: std::collections::HashSet<ItemId> = std::collections::HashSet::new();
-    let mut given: std::collections::HashMap<EntryId, ItemId> = std::collections::HashMap::new();
-    let same_shape = after.songs.len() == merged.len();
-    for (k, slot) in merged.iter().enumerate() {
-        let Slot::New(id) = slot else { continue };
-        let uri = uri_of(slot);
-        let at_place = same_shape
-            .then(|| &after.songs[k])
-            .filter(|(item, song)| *song == uri && !before.contains(item) && !taken.contains(item));
-        let found = at_place.or_else(|| {
-            remote.songs.iter().find(|(item, song)| {
-                *song == uri && !before.contains(item) && !taken.contains(item)
-            })
-        });
-        if let Some((item, _)) = found {
-            taken.insert(item.clone());
-            given.insert(*id, item.clone());
-        }
-    }
+    let given = given_ids(&merged, &remote_items, &after.songs, uri_of);
     let sent: Vec<(EntryId, Option<ItemId>)> = rows
         .into_iter()
         .map(|(id, item)| (id, item.or_else(|| given.get(&id).cloned())))
         .collect();
 
     // The songs this device doesn't have, read.
-    let known: std::collections::HashSet<&ItemId> =
+    let known: HashSet<&ItemId> =
         sent.iter().filter_map(|(_, item)| item.as_ref()).collect();
-    let missing: Vec<(SpotifyUri, ItemId)> = remote
+    let missing: Vec<(SpotifyUri, ItemId)> = after
         .songs
         .iter()
         .filter(|(item, _)| !known.contains(item))
         .filter_map(|(item, uri)| Some((SpotifyUri::from_uri(uri).ok()?, item.clone())))
         .collect();
-    let mut tracks: Vec<(ItemId, Option<TrackRef>)> = remote
+    let mut tracks: Vec<(ItemId, Option<TrackRef>)> = after
         .songs
         .iter()
         .filter(|(item, _)| !known.contains(item))
@@ -392,6 +373,35 @@ pub async fn sync(session: &Session, job: Job) -> Result<Done> {
         tracks,
         position: position_after,
     })
+}
+
+/// The IDs Spotify gave the songs added, told from the playlist read
+/// `after`: where the merge put them, or else the first of the same track
+/// that wasn't there `before` and isn't taken, as another device may have
+/// changed the playlist meanwhile.
+fn given_ids(
+    merged: &[Slot],
+    before: &[ItemId],
+    after: &[(ItemId, String)],
+    uri_of: impl Fn(&Slot) -> String,
+) -> HashMap<EntryId, ItemId> {
+    let before: HashSet<&ItemId> = before.iter().collect();
+    let mut taken: HashSet<&ItemId> = HashSet::new();
+    let mut given = HashMap::new();
+    let same_shape = after.len() == merged.len();
+    for (k, slot) in merged.iter().enumerate() {
+        let Slot::New(id) = slot else { continue };
+        let uri = uri_of(slot);
+        let its = |(item, song): &&(ItemId, String)| {
+            *song == uri && !before.contains(item) && !taken.contains(item)
+        };
+        let at_place = same_shape.then(|| &after[k]).filter(its);
+        if let Some((item, _)) = at_place.or_else(|| after.iter().find(its)) {
+            taken.insert(item);
+            given.insert(*id, item.clone());
+        }
+    }
+    given
 }
 
 /// How long to wait before asking again whether a playlist was deleted.
@@ -530,23 +540,31 @@ async fn into_folder(session: &Session, uri: &str, folder: &str) -> Result<()> {
 /// left in it. Answers whether it did.
 pub(super) async fn remove_folder_if_empty(session: &Session, folder: &str) -> Result<bool> {
     let root = rootlist(session).await?;
-    let Some((start, end)) = find_folder(&root, folder) else {
+    let Some(op) = empty_folder_removal(&root, folder) else {
         return Ok(false);
     };
+    post_rootlist(session, root.revision.clone(), vec![op]).await?;
+    Ok(true)
+}
+
+/// Takes the folder by this name out of the list, its start and its end;
+/// None if there's none or it holds anything. The two are named, not only
+/// counted, so that nothing else goes should the list change meanwhile.
+fn empty_folder_removal(root: &SelectedListContent, folder: &str) -> Option<Op> {
+    let (start, end) = find_folder(root, folder)?;
     if end != start + 1 {
-        return Ok(false);
+        return None;
     }
-    let ops = vec![Op {
+    Some(Op {
         kind: Some(op::Kind::REM.into()),
         rem: MessageField::some(Rem {
             from_index: Some(start as i32),
             length: Some(2),
+            items: root.contents.items[start..=end].to_vec(),
             ..Default::default()
         }),
         ..Default::default()
-    }];
-    post_rootlist(session, root.revision.clone(), ops).await?;
-    Ok(true)
+    })
 }
 
 /// The account's whole list, folders' starts and ends counted, read a
@@ -705,6 +723,58 @@ fn playlist_id(uri: &str) -> Result<SpotifyId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn songs_added_get_their_ids_though_another_device_added_one_too() {
+        let id = |id: &str| ItemId(id.into());
+        let song = |item: &str, uri: &str| (id(item), uri.to_string());
+        let merged = [
+            Slot::Item(id("01")),
+            Slot::New(EntryId(7)),
+            Slot::New(EntryId(8)),
+        ];
+        let uri_of = |slot: &Slot| match slot {
+            Slot::New(_) => "x".to_string(),
+            Slot::Item(_) => "a".to_string(),
+        };
+        let expected = HashMap::from([(EntryId(7), id("02")), (EntryId(8), id("03"))]);
+
+        let after = [song("01", "a"), song("02", "x"), song("03", "x")];
+        assert_eq!(given_ids(&merged, &[id("01")], &after, uri_of), expected);
+
+        // Another device's song, first: none is where the merge put it.
+        let after = [
+            song("09", "b"),
+            song("01", "a"),
+            song("02", "x"),
+            song("03", "x"),
+        ];
+        assert_eq!(given_ids(&merged, &[id("01")], &after, uri_of), expected);
+    }
+
+    #[test]
+    fn only_an_empty_folder_is_removed_and_by_name() {
+        let root = |uris: &[&str]| {
+            let mut root = SelectedListContent::new();
+            root.contents.mut_or_insert_default().items = (uris.iter())
+                .map(|uri| Item {
+                    uri: Some(uri.to_string()),
+                    ..Default::default()
+                })
+                .collect();
+            root
+        };
+        let (start, end) = ("spotify:start-group:2a:Sync", "spotify:end-group:2a");
+        let list = "spotify:playlist:a";
+
+        let removal = empty_folder_removal(&root(&[list, start, end, list]), "Sync").unwrap();
+        assert_eq!((removal.rem.from_index(), removal.rem.length()), (1, 2));
+        let named: Vec<&str> = removal.rem.items.iter().map(|item| item.uri()).collect();
+        assert_eq!(named, [start, end]);
+
+        assert!(empty_folder_removal(&root(&[start, list, end]), "Sync").is_none());
+        assert!(empty_folder_removal(&root(&[list]), "Sync").is_none());
+    }
 
     #[test]
     fn folder_names_are_unescaped() {
