@@ -893,14 +893,26 @@ mod tests {
     #[test]
     fn a_while_paused_the_output_is_told_once_it_is_idle() {
         let test = player(FakeSource::default().with("a", 5000, 0), Duration::ZERO);
+        // The song doesn't end before it's paused.
+        let (held, hold) = mpsc::channel();
+        test.heard.lock().unwrap().hold = Some(hold);
         let request = test.load("a", true, 0);
         test.until(|e| matches!(e, Event::Playing { .. }));
         test.player.pause();
+        drop(held);
         test.until(|e| matches!(e, Event::Paused { .. }));
-        thread::sleep(IDLE_AFTER * 4);
+        let paused = Instant::now();
+        while test.heard.lock().unwrap().idles == 0 {
+            assert!(paused.elapsed() < WAIT, "never told");
+            thread::sleep(IDLE_AFTER / 10);
+        }
+        // Once, however long it stays paused.
+        thread::sleep(IDLE_AFTER * 2);
         assert_eq!(test.heard.lock().unwrap().idles, 1);
         test.player.play();
         test.until(|e| matches!(e, Event::Playing { request: r, .. } if *r == request));
+        // Playing is told just before the output starts: it has by the end.
+        test.until(|e| matches!(e, Event::Ended { .. }));
         let heard = test.heard.lock().unwrap();
         assert!(heard.started);
         assert_eq!(heard.starts, 2);

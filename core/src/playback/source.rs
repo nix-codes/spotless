@@ -212,6 +212,9 @@ pub(crate) mod fake {
         pub starts: usize,
         pub stops: usize,
         pub idles: usize,
+        /// The next piece written waits until the other end is dropped: a
+        /// song otherwise plays as fast as it decodes.
+        pub hold: Option<std::sync::mpsc::Receiver<()>>,
     }
 
     pub struct FakeSink(pub Arc<Mutex<Heard>>);
@@ -235,6 +238,10 @@ pub(crate) mod fake {
         }
 
         fn write(&mut self, samples: Vec<f32>, _volume: f32) -> Result<(), SinkError> {
+            let hold = self.0.lock().unwrap().hold.take();
+            if let Some(hold) = hold {
+                let _ = hold.recv();
+            }
             self.0.lock().unwrap().samples.extend(samples);
             Ok(())
         }
