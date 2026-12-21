@@ -199,11 +199,11 @@ impl Controller {
                 self.mark_unsaved();
             }
             BrowseAction::ReadCode(image) => {
-                let id = self.opening("Reading the code…");
+                let id = self.reading_code();
                 self.send(Command::ReadCode(id, image));
             }
             BrowseAction::LookUpCode(reference) => {
-                let id = self.opening("Reading the code…");
+                let id = self.reading_code();
                 self.send(Command::LookUpCode(id, reference));
             }
             BrowseAction::OpenLink(link) => {
@@ -228,8 +228,19 @@ impl Controller {
     /// to ask with. One asked for before it no longer opens.
     fn opening(&mut self, notice: &str) -> u64 {
         self.state.notice = Some(notice.into());
+        self.state.browse.reading_code = false;
         self.last_open += 1;
         self.last_open
+    }
+
+    /// A Spotify Code is being read: Browse shows it on SEARCH, in place of
+    /// the page, till the code's page opens (or the page comes back, on an
+    /// error). The ID to ask with.
+    fn reading_code(&mut self) -> u64 {
+        let id = self.opening("Reading the code…");
+        self.apply(BrowseAction::ShowBrowseTab(BrowseTab::Search));
+        self.state.browse.reading_code = true;
+        id
     }
 
     /// Opens what a Spotify Code points to in Browse's SEARCH tab: an
@@ -240,6 +251,7 @@ impl Controller {
         if id != self.last_open {
             return;
         }
+        self.state.browse.reading_code = false;
         match result {
             // Its bars are drawn again from its number.
             Ok((reference, target)) => self.open_target(Some(encode(reference)), target),
@@ -255,6 +267,7 @@ impl Controller {
     fn open_mega_folder(&mut self, link: String) {
         // Opening anything else drops what a link opening before asked.
         self.last_open += 1;
+        self.state.browse.reading_code = false;
         self.state.notice = None;
         self.apply(BrowseAction::ShowBrowseTab(BrowseTab::Search));
         let browse = &mut self.state.browse;

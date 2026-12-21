@@ -609,7 +609,9 @@ impl eframe::App for App {
         // its press to itself; its release still comes. Released with no
         // Spotify link pasted, nor text pasted into a field, the clipboard
         // may hold a picture. A picture copied often comes with its file's
-        // path as text, too.
+        // path as text, too: that text is only for finding the picture, so
+        // it's never pasted into a field (but Shift+Insert, ADD ALL, still
+        // arrives as a paste on Windows).
         for event in &raw_input.events {
             match event {
                 egui::Event::Paste(text) => {
@@ -631,6 +633,11 @@ impl eframe::App for App {
                 }
                 _ => {}
             }
+        }
+        if !ctx.input(|i| i.modifiers.matches_exact(egui::Modifiers::SHIFT)) {
+            (raw_input.events).retain(
+                |event| !matches!(event, egui::Event::Paste(text) if pasted_path(text).is_some()),
+            );
         }
         self.dropped.append(&mut raw_input.dropped_files);
         let tab = &mut self.inputs.tab;

@@ -231,6 +231,17 @@ pub fn draw(ui: &mut Ui, rect: Rect, view: &View, inputs: &mut Inputs, actions: 
             inputs.query = link;
         }
     }
+    // While a code is read, the field is empty; it holds the link of the
+    // page the code opened, or what it held, if none did.
+    if view.browse.reading_code {
+        if inputs.query_before_code.is_none() {
+            inputs.query_before_code = Some(std::mem::take(&mut inputs.query));
+        }
+    } else if let Some(query) = inputs.query_before_code.take()
+        && inputs.query.is_empty()
+    {
+        inputs.query = query;
+    }
     if view.browse.find.is_none() {
         inputs.nav.find.clear();
     }
@@ -286,6 +297,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, view: &View, inputs: &mut Inputs, actions: 
         scrollbar::show(ui, view, id, area, |area, ui| {
             area.show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                if view.browse.reading_code {
+                    return note(ui, view, "Reading the Spotify Code…");
+                }
                 match page {
                     Page::Home => home(ui, view, nav, &mut set_up, actions),
                     Page::Search(query) => {

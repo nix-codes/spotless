@@ -418,6 +418,10 @@ fn a_spotify_code_opens_what_it_points_to_in_browse() {
         (rig.sent().iter()).any(|c| matches!(c, Command::ReadCode(1, _))),
         "the picture goes to the worker"
     );
+    // Browse shows it's being read, on SEARCH.
+    let browse = &rig.controller.state().browse;
+    assert!(browse.reading_code);
+    assert!(browse.open && browse.shown == crate::browse::BrowseTab::Search);
 
     // A song: its artist's page, on every release, its album open.
     let reference = 57268659651;
@@ -434,6 +438,7 @@ fn a_spotify_code_opens_what_it_points_to_in_browse() {
     ))));
     let browse = &rig.controller.state().browse;
     assert!(browse.open && browse.shown == crate::browse::BrowseTab::Search);
+    assert!(!browse.reading_code, "read");
     assert_eq!(*browse.page(), Page::Artist("spotify:artist:boc".into()));
     assert_eq!(browse.tab, crate::model::catalog::ReleaseTab::All);
     assert!(browse.expanded.contains("spotify:album:geogaddi"));
@@ -535,7 +540,10 @@ fn a_spotify_code_opens_what_it_points_to_in_browse() {
     assert_eq!(browse.code_here(), None);
 
     // Not a code: said, nothing opened.
-    rig.tell(Event::CodeRead(4, Err("No Spotify Code found".into())));
+    rig.controller.apply(BrowseAction::LookUpCode(16862907074));
+    assert!(rig.controller.state().browse.reading_code);
+    rig.tell(Event::CodeRead(5, Err("No Spotify Code found".into())));
+    assert!(!rig.controller.state().browse.reading_code);
     assert_eq!(
         rig.controller.state().error.as_deref(),
         Some("No Spotify Code found")
@@ -554,6 +562,8 @@ fn only_the_last_code_or_link_asked_for_opens() {
     rig.controller.apply(BrowseAction::LookUpCode(1));
     rig.controller
         .apply(BrowseAction::OpenLink("spotify:artist:second".into()));
+    // A link asked for since: no code is being read any more.
+    assert!(!rig.controller.state().browse.reading_code);
     let ids: Vec<u64> = (rig.sent().iter())
         .filter_map(|c| match c {
             Command::LookUpCode(id, _) | Command::ReadLink(id, _) => Some(*id),

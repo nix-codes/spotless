@@ -125,6 +125,9 @@ pub struct Inputs {
     pub query: String,
     /// The Spotify Code whose link the search field was last given.
     pub code_shown: Option<spotless_core::browse::OpenedCode>,
+    /// What the search field held when a Spotify Code started being read
+    /// (it's emptied meanwhile), put back if no page opens.
+    pub query_before_code: Option<String>,
     /// Put the keyboard in the search field next frame.
     pub focus_search: bool,
     /// The tab being renamed, and the name typed so far.

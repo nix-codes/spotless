@@ -217,6 +217,9 @@ pub struct Browse {
     pub reveal: Option<String>,
     /// The Spotify Code the last page it opened came from, drawn there.
     pub code: Option<OpenedCode>,
+    /// A Spotify Code is being read and looked up: the page it points to
+    /// opens next, or an error says why not.
+    pub reading_code: bool,
     /// The public MEGA folders opened, by their links.
     pub megas: HashMap<String, Loadable<MegaFolder>>,
 }
@@ -261,6 +264,7 @@ impl Browse {
             playlists: HashMap::new(),
             reveal: None,
             code: None,
+            reading_code: false,
             megas: HashMap::new(),
         }
     }
