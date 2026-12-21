@@ -339,6 +339,8 @@ pub struct Tab {
     /// Its songs not from Spotify: while there are any, it can't be put
     /// on Spotify.
     pub not_from_spotify: u32,
+    /// Its Spotify playlist's URI, once made there: what sharing it shares.
+    pub link: Option<String>,
 }
 
 /// A tab on all the account's devices: whether that's done yet.
@@ -389,6 +391,7 @@ pub(crate) fn tabs(state: &State) -> Tabs {
                     read_only: false,
                     everywhere: None,
                     not_from_spotify: 0,
+                    link: None,
                 }),
                 _ => state.library.get(id).map(|list| Tab {
                     id: id.0,
@@ -417,6 +420,7 @@ pub(crate) fn tabs(state: &State) -> Tabs {
                             .filter(|entry| !entry.track.uri.is_spotify())
                             .count(),
                     ),
+                    link: list.synced_uri().map(str::to_string),
                 }),
             })
             .collect(),

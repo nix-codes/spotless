@@ -746,8 +746,8 @@ private fun NameField(core: Core, naming: NameEdit) {
 
 /**
  * A held tab's putting on Spotify or on all devices, duplicating, sorting,
- * and closing, deleting, removing from Spotify or unfollowing, and ? for
- * what they do. Its name is typed in the tab.
+ * sharing one on Spotify, and closing, deleting, removing from Spotify or
+ * unfollowing, and ? for what they do. Its name is typed in the tab.
  */
 @Composable
 private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit) {
@@ -826,6 +826,13 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
                 keep()
                 sorting = true
             }, Modifier.weight(1f), enabled = tab.songs > 1u && !tab.readOnly)
+            // Its playlist's link, to another app, as YOUR SPOTIFY's.
+            tab.link?.let { link ->
+                GlyphButton(Glyph.Share, "Share the playlist", {
+                    keep()
+                    core.share(listOf(link))
+                }, Modifier.width(48.dp))
+            }
             // Lit while on, as the desktop's.
             val headers = core.playlist?.takeIf { it.id == id }?.headersOn ?: true
             TextButton("HEADERS", {
@@ -957,6 +964,7 @@ private fun TabHelp(ok: () -> Unit) {
     Line({ Word("DUPLICATE") }, "Copies it into a new tab here: its songs, not its tie to Spotify.")
     Line({ Word("SORT…") }, "Sorts or shuffles its songs, once. UNDO, beside the song count, puts them back until the playlist next changes.")
     Line({ Word("HEADERS") }, "Its songs under headers: where they were added from, or the artist or album of the last sort. Lit while on.")
+    Line({ Mark(Glyph.Share) }, "On a tab on Spotify: shares its playlist's link with another app.")
     Line({ Mark(Glyph.Trash) }, "Deletes the playlist. One on Spotify has CLOSE TAB instead: it stays there, and Browse's YOUR SPOTIFY opens it again.")
     Line({ Mark(Glyph.Cloud) }, "On a tab: it's a playlist of yours on Spotify, kept the same both ways. REMOVE FROM SPOTIFY deletes it there; the tab stays, only here.")
     Line({ Mark(Glyph.CloudOutline) }, "Someone else's playlist, followed: it plays and stays the same as theirs, but can't be changed. DUPLICATE it to change it; UNFOLLOW leaves the tab, only here.")
