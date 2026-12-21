@@ -745,9 +745,10 @@ private fun NameField(core: Core, naming: NameEdit) {
 }
 
 /**
- * A held tab's putting on Spotify or on all devices, duplicating, sorting,
- * sharing one on Spotify, and closing, deleting, removing from Spotify or
- * unfollowing, and ? for what they do. Its name is typed in the tab.
+ * A held tab's sorting, duplicating, sharing one on Spotify and headers;
+ * putting it on Spotify or on all devices; then, under a line, removing it
+ * from Spotify or unfollowing, and closing or deleting it; ? for what they
+ * do. Its name is typed in the tab.
  */
 @Composable
 private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit) {
@@ -796,36 +797,18 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             )
             return@Column
         }
+        // What's done with it most: icons where there's one people know.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onSpotify) {
-                // What a tap does; ⇅ on the tab says how it stands. Taking
-                // it off loses nothing: no second ask.
-                val on = tab.everywhere != null
-                TextButton(if (on) "TAKE OFF MY OTHER DEVICES" else "PUT ON ALL MY DEVICES", {
-                    keep()
-                    core.apply(Action.SetEverywhere(id, !on))
-                    done()
-                }, Modifier.weight(1f), enabled = signedIn && tab.made)
-            } else {
-                // A new playlist of the account's, kept the same as the tab.
-                TextButton("PUT ON SPOTIFY", {
-                    keep()
-                    core.apply(Action.PutOnSpotify(id))
-                    done()
-                }, Modifier.weight(1f), enabled = signedIn && tab.notFromSpotify == 0u)
-            }
+            GlyphButton(Glyph.Sort, "Sort", {
+                keep()
+                sorting = true
+            }, Modifier.width(48.dp), enabled = tab.songs > 1u && !tab.readOnly)
             // A new local tab with its songs, "Name (copy)".
-            TextButton("DUPLICATE", {
+            GlyphButton(Glyph.Duplicate, "Duplicate", {
                 keep()
                 core.apply(Action.DuplicatePlaylist(id))
                 done()
-            }, Modifier.width(112.dp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton("SORT…", {
-                keep()
-                sorting = true
-            }, Modifier.weight(1f), enabled = tab.songs > 1u && !tab.readOnly)
+            }, Modifier.width(48.dp))
             // Its playlist's link, to another app, as YOUR SPOTIFY's.
             tab.link?.let { link ->
                 GlyphButton(Glyph.Share, "Share the playlist", {
@@ -838,19 +821,39 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
             TextButton("HEADERS", {
                 keep()
                 core.apply(Action.SetHeaders(id, !headers))
-            }, Modifier.width(112.dp), on = headers)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (!deleting && !removing) {
-                TextButton("?", {
-                    keep()
-                    help = true
-                }, Modifier.width(48.dp))
-            }
+            }, on = headers)
             Box(Modifier.weight(1f))
-            // One on Spotify closes only: it stays there, and YOUR SPOTIFY
-            // in Browse opens it again or deletes it. The last one leaves
-            // an empty Default.
+            TextButton("?", {
+                keep()
+                help = true
+            }, Modifier.width(48.dp))
+        }
+        // Where it's kept. Someone else's has no say in that.
+        if (!tab.readOnly) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onSpotify) {
+                    // Lit while on, as HEADERS; taking it off loses nothing:
+                    // no second ask.
+                    val on = tab.everywhere != null
+                    TextButton("ON ALL MY DEVICES", {
+                        keep()
+                        core.apply(Action.SetEverywhere(id, !on))
+                    }, enabled = signedIn && tab.made, on = on)
+                } else {
+                    // A new playlist of the account's, kept the same as the tab.
+                    TextButton("PUT ON SPOTIFY", {
+                        keep()
+                        core.apply(Action.PutOnSpotify(id))
+                        done()
+                    }, enabled = signedIn && tab.notFromSpotify == 0u)
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Classic.button))
+        // Taking it away, bottom right: × closes one on Spotify (it stays
+        // there, and YOUR SPOTIFY in Browse opens it again), the bin deletes
+        // a local one. The last one leaves an empty Default.
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (tab.readOnly) {
                 // Out of the account's playlists, at once: the tab stays,
                 // local, with UNDO beside the message saying so.
@@ -859,11 +862,6 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
                     core.apply(Action.RemoveTabFromSpotify(id))
                     done()
                 }, enabled = signedIn && tab.made)
-                TextButton("CLOSE TAB", {
-                    keep()
-                    core.apply(Action.ClosePlaylist(id))
-                    done()
-                })
             } else if (onSpotify) {
                 // Deletes its playlist on Spotify; the tab stays, local, with
                 // UNDO beside the message saying so.
@@ -876,11 +874,14 @@ private fun TabEditor(core: Core, id: ULong, naming: NameEdit?, done: () -> Unit
                         removing = true
                     }
                 }, enabled = signedIn && tab.made, lit = removing)
-                TextButton("CLOSE TAB", {
+            }
+            Box(Modifier.weight(1f))
+            if (onSpotify) {
+                GlyphButton(Glyph.Close, "Close the tab", {
                     keep()
                     core.apply(Action.ClosePlaylist(id))
                     done()
-                })
+                }, Modifier.width(48.dp))
             } else {
                 val delete = {
                     // An empty playlist has nothing to lose: no second ask.
@@ -959,18 +960,19 @@ private fun TabHelp(ok: () -> Unit) {
     @Composable
     fun Mark(glyph: Glyph) = Box(Modifier.size(16.dp).drawBehind { glyph(glyph, Classic.lcd) })
     Line({ Word("NAME") }, "Tap the name in the tab to rename it.")
-    Line({ Word("PUT ON SPOTIFY") }, "Makes it a new playlist of yours on Spotify, kept the same as this tab both ways. Only for a tab of Spotify's songs.")
-    Line({ Word("ALL MY DEVICES") }, "On a tab on Spotify: it opens by itself on your other devices, at the same song. TAKE OFF closes it there; it stays on Spotify.")
-    Line({ Word("DUPLICATE") }, "Copies it into a new tab here: its songs, not its tie to Spotify.")
-    Line({ Word("SORT…") }, "Sorts or shuffles its songs, once. UNDO, beside the song count, puts them back until the playlist next changes.")
-    Line({ Word("HEADERS") }, "Its songs under headers: where they were added from, or the artist or album of the last sort. Lit while on.")
+    Line({ Mark(Glyph.Sort) }, "Sorts or shuffles its songs, once. UNDO, beside the song count, puts them back until the playlist next changes.")
+    Line({ Mark(Glyph.Duplicate) }, "Copies it into a new tab here: its songs, not its tie to Spotify.")
     Line({ Mark(Glyph.Share) }, "On a tab on Spotify: shares its playlist's link with another app.")
-    Line({ Mark(Glyph.Trash) }, "Deletes the playlist. One on Spotify has CLOSE TAB instead: it stays there, and Browse's YOUR SPOTIFY opens it again.")
+    Line({ Word("HEADERS") }, "Its songs under headers: where they were added from, or the artist or album of the last sort. Lit while on.")
+    Line({ Word("PUT ON SPOTIFY") }, "Makes it a new playlist of yours on Spotify, kept the same as this tab both ways. Only for a tab of Spotify's songs.")
+    Line({ Word("ALL MY DEVICES") }, "On a tab on Spotify: it opens by itself on your other devices, at the same song. Lit while on; off closes it there, and it stays on Spotify.")
+    Line({ Mark(Glyph.Trash) }, "Deletes the playlist.")
+    Line({ Mark(Glyph.Close) }, "On a tab on Spotify: closes the tab. The playlist stays there, and Browse's YOUR SPOTIFY opens it again.")
     Line({ Mark(Glyph.Cloud) }, "On a tab: it's a playlist of yours on Spotify, kept the same both ways. REMOVE FROM SPOTIFY deletes it there; the tab stays, only here.")
     Line({ Mark(Glyph.CloudOutline) }, "Someone else's playlist, followed: it plays and stays the same as theirs, but can't be changed. DUPLICATE it to change it; UNFOLLOW leaves the tab, only here.")
     Line({ Mark(Glyph.Sync) }, "Beside the cloud: on all your devices.")
     Line({ Word("MOVE") }, "Hold a tab and slide it.")
-    Line({ Word("CLOSE") }, "Swipe this panel up, or go back.")
+    Line({ Word("DONE") }, "Swipe this panel up, or go back.")
     Row {
         Box(Modifier.weight(1f))
         TextButton("OK", ok, Modifier.width(72.dp))

@@ -200,8 +200,9 @@ fun TextButton(
  * The transport's and the bars' glyphs, drawn in [color] on a 24-unit square.
  * Heart is a song loved on ListenBrainz; Unloved, its outline, one that isn't.
  * Cloud is a tab on Spotify of the account's own; CloudOutline, someone else's.
+ * Sort and Duplicate are a playlist's sorting and copying.
  */
-enum class Glyph { Previous, Play, Pause, Stop, Next, Search, Menu, Close, Back, Open, Closed, Check, Trash, Clear, Repeat, Shuffle, Lock, Share, Sync, Cloud, CloudOutline, Heart, Unloved, Code, Find }
+enum class Glyph { Previous, Play, Pause, Stop, Next, Search, Menu, Close, Back, Open, Closed, Check, Trash, Clear, Repeat, Shuffle, Lock, Share, Sync, Cloud, CloudOutline, Heart, Unloved, Code, Find, Sort, Duplicate }
 
 @Composable
 fun GlyphButton(
@@ -267,6 +268,20 @@ fun DrawScope.glyph(glyph: Glyph, color: Color) {
             drawLine(color, Offset(3f * u, 16f * u), Offset(9f * u, 16f * u), line.width)
             drawCircle(color, 3.5f * u, Offset(15f * u, 16f * u), style = line)
             drawLine(color, Offset(17.5f * u, 18.5f * u), Offset(21f * u, 22f * u), line.width)
+        }
+        // Lines getting shorter, an arrow down beside them: put in order.
+        Glyph.Sort -> {
+            listOf(13f, 9.5f, 6f).forEachIndexed { i, long ->
+                val y = (6f + i * 6f) * u
+                drawLine(color, Offset(3f * u, y), Offset((3f + long) * u, y), line.width)
+            }
+            drawLine(color, Offset(19f * u, 4f * u), Offset(19f * u, 19f * u), 1.8f * u)
+            drawPath(arm(15f to 15f, 19f to 19.5f, 23f to 15f), color, style = line)
+        }
+        // A sheet, and a copy of it laid over its corner.
+        Glyph.Duplicate -> {
+            drawPath(arm(13.5f to 4f, 4f to 4f, 4f to 15.5f), color, style = line)
+            drawPath(path(8.5f to 8.5f, 20f to 8.5f, 20f to 20f, 8.5f to 20f), color, style = line)
         }
         Glyph.Back -> {
             drawLine(color, Offset(15f * u, 5f * u), Offset(8f * u, 12f * u), line.width)
