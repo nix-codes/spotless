@@ -9,12 +9,12 @@ use egui::{
 
 use super::menu::item;
 use super::{RowDrag, SCROLL_EDGE};
-use crate::action::{Actions, PlaylistsAction, SpotifyTabAction, SyncAction};
+use crate::action::{Actions, Desktop, PlaylistsAction, SpotifyTabAction, SyncAction};
 use crate::ui::dialog::{self, Answer};
 use crate::ui::skin_paint;
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{
-    KeyTag, field, small_action, small_button, small_button_width, text_button,
+    KeyTag, field, share_menu, small_action, small_button, small_button_width, text_button,
 };
 use crate::ui::{Inputs, View};
 use spotless_core::SyncStatus;
@@ -65,6 +65,7 @@ pub(super) fn tab_bar(
                 made: false,
                 read_only: false,
                 everywhere: None,
+                link: None,
             }),
             _ => view.library.get(id).map(|list| Tab {
                 id,
@@ -79,6 +80,7 @@ pub(super) fn tab_bar(
                 made: list.on_spotify_made(),
                 read_only: list.read_only(),
                 everywhere: list.everywhere(),
+                link: list.synced_uri(),
             }),
         })
         .collect();
@@ -380,6 +382,8 @@ struct Tab<'a> {
     /// On all the account's devices (⇅): whether its metadata playlist is
     /// made yet.
     everywhere: Option<bool>,
+    /// Its Spotify playlist's URI, once made there: what Share copies.
+    link: Option<&'a str>,
 }
 
 /// The cloud's colour: how a tab on Spotify stands.
@@ -657,6 +661,11 @@ fn tab(
                 .clicked()
             {
                 actions.push(PlaylistsAction::DuplicatePlaylist(list.id));
+            }
+            if let Some(uri) = list.link
+                && share_menu(ui, "Copy playlist link")
+            {
+                actions.push(Desktop::CopyLinks(vec![uri.to_string()]));
             }
             if item(ui, "Close", true).clicked() {
                 close(inputs, actions);

@@ -335,7 +335,6 @@ impl Playlist {
     }
 
     /// The Spotify playlist it's synced with, by URI, once made.
-    #[cfg(feature = "probes")]
     pub fn synced_uri(&self) -> Option<&str> {
         self.sync
             .as_ref()
