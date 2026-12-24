@@ -925,6 +925,8 @@ pub enum BrowsePage {
         name: String,
         /// Who made it, unless it's the account's own.
         owner: Option<String>,
+        /// Whether it's open as a tab: SHOW TAB in place of OPEN AS TAB.
+        open: bool,
         /// How many songs it has, all of them.
         songs: u32,
         /// Its songs, those a find found only.
@@ -1341,6 +1343,7 @@ pub(crate) fn browse(state: &State) -> BrowseView {
                 uri: uri.clone(),
                 name: playlist.map_or_else(String::new, |p| p.name.clone()),
                 owner: playlist.and_then(|p| p.owner.clone()),
+                open: state.library.synced(uri).is_some(),
                 songs: playlist.map_or(0, |p| count(p.tracks)),
                 list: match browse.albums.get(uri) {
                     Some(Loadable::Ready(list)) => {

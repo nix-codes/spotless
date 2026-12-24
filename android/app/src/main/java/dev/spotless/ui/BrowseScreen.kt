@@ -610,7 +610,11 @@ private fun MissingSong(track: Track, number: Int, artists: String?, widest: Int
     }
 }
 
-/** Under a playlist's name: whose it is and how many songs, and FIND. */
+/**
+ * Under a playlist's name: whose it is and how many songs, OPEN AS TAB (or
+ * SHOW TAB) and FIND. Opening one not in the account's list follows it on
+ * Spotify first; someone else's opens read-only.
+ */
 @Composable
 private fun PlaylistBar(core: Core, page: BrowsePage.Playlist) {
     Row(
@@ -620,6 +624,13 @@ private fun PlaylistBar(core: Core, page: BrowsePage.Playlist) {
     ) {
         val about = listOfNotNull("PLAYLIST", page.owner?.let { "BY $it" }, songs(page.songs.toInt()))
         Line(about.joinToString(" · "), label(12.sp, Classic.dim), Modifier.weight(1f))
+        // Only once it's read: until then there's no name to open it by.
+        if (page.name.isNotEmpty()) {
+            TextButton(if (page.open) "SHOW TAB" else "OPEN AS TAB", {
+                core.apply(Action.OpenAsTab(page.uri, page.name))
+                core.apply(Action.CloseBrowse)
+            })
+        }
         TextButton("FIND", { toggleFind(core) }, on = core.browse.find != null)
     }
 }
