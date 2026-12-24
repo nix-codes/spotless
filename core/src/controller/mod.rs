@@ -379,6 +379,11 @@ impl Controller {
                     result,
                 } => self.spotify_edited(removal, undo, result),
                 Event::SpotifyUnlisted { result, undo } => self.spotify_unlisted(result, undo),
+                Event::SpotifyFollowed {
+                    playlist,
+                    name,
+                    result,
+                } => self.spotify_followed(playlist, name, result),
                 Event::CopiedToSpotify {
                     target,
                     songs,

@@ -1,5 +1,6 @@
 //! The worker's part in the account's Spotify playlists: reading them,
-//! taking songs or playlists out and putting them back, and copying
+//! taking songs or playlists out and putting them back, following
+//! others', and copying
 //! songs to them.
 
 use super::Worker;
@@ -54,6 +55,17 @@ impl Worker {
                             Err(e) => Err(format!("{e:#}")),
                         };
                     Event::SpotifyUnlisted { result, undo: true }
+                });
+            }
+            Command::FollowSpotifyPlaylist { playlist, name } => {
+                self.on_list(move |session| async move {
+                    let result = (playlists::follow(&session, &playlist).await)
+                        .map_err(|e| format!("{e:#}"));
+                    Event::SpotifyFollowed {
+                        playlist,
+                        name,
+                        result,
+                    }
                 });
             }
             Command::CopyToSpotify { target, songs } => {

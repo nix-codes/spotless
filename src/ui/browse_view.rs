@@ -284,6 +284,16 @@ pub fn draw(ui: &mut Ui, rect: Rect, view: &View, inputs: &mut Inputs, actions: 
             BrowseTab::Loved => return loved_tab::draw(ui, view, &mut inputs.nav, actions),
             BrowseTab::Search => {}
         }
+        // Ctrl+Enter on a playlist's page: OPEN AS TAB. Taken before the
+        // field takes it as Enter.
+        if let Page::Playlist(uri) = view.browse.page()
+            && !view.browse.reading_code
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter))
+        {
+            for action in playlist::open_tab(view, uri) {
+                actions.push(action);
+            }
+        }
         search_bar(ui, view, inputs, actions);
         if view.browse.find.is_some() {
             find_bar(ui, view, inputs, actions);

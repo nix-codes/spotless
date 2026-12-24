@@ -547,9 +547,10 @@ impl Controller {
         }
     }
 
-    /// Opens one of the account's Spotify playlists as a tab, last, kept
-    /// the same as it both ways; or shows it if it's open. One it follows
-    /// opens read-only: it takes Spotify's changes, and makes none.
+    /// Opens a Spotify playlist as a tab, last, kept the same as it both
+    /// ways; or shows it if it's open. One not in the account's list (from
+    /// a code or a link) is followed first. One it follows opens
+    /// read-only: it takes Spotify's changes, and makes none.
     pub(super) fn open_as_tab(&mut self, uri: String, name: String) {
         if let Some(list) = self.state.library.synced(&uri) {
             self.state.viewed = list.id;
@@ -558,11 +559,34 @@ impl Controller {
         if !uri.starts_with("spotify:playlist:") {
             return;
         }
-        let SessionState::Ready { user } = &self.state.session else {
+        let SessionState::Ready { .. } = &self.state.session else {
             self.state.error = Some("Sign in to open a Spotify playlist as a tab.".into());
             return;
         };
-        let followed = (self.state.browse.spotify_playlist(&uri))
+        // Not in the account's list (opened from a code or a link): it's
+        // followed first.
+        if self.state.browse.spotify_playlist(&uri).is_none() {
+            self.state.notice = Some(format!("Following “{name}”…"));
+            self.send(Command::FollowSpotifyPlaylist {
+                playlist: uri,
+                name,
+            });
+            return;
+        }
+        self.open_followed(uri, name);
+    }
+
+    /// Opens a playlist in the account's list, or just followed, as a tab.
+    pub(super) fn open_followed(&mut self, uri: String, name: String) {
+        if let Some(list) = self.state.library.synced(&uri) {
+            self.state.viewed = list.id;
+            return;
+        }
+        let SessionState::Ready { user } = &self.state.session else {
+            return;
+        };
+        // Someone else's opens read-only.
+        let followed = (self.state.browse.any_playlist(&uri))
             .is_some_and(|playlist| playlist.owner.is_some());
         let link = Link {
             followed,

@@ -184,6 +184,28 @@ impl Controller {
         self.read_spotify_playlists();
     }
 
+    /// A playlist followed to open it as a tab: it opens, read-only (or
+    /// editable, one of the account's own back in its list).
+    pub(super) fn spotify_followed(
+        &mut self,
+        playlist: String,
+        name: String,
+        result: Result<(), String>,
+    ) {
+        if self.signed_out() {
+            return;
+        }
+        if let Err(error) = result {
+            self.state.notice = None;
+            self.state.error = Some(error);
+            return;
+        }
+        self.state.notice = None;
+        self.open_followed(playlist, name);
+        // Spotify's list from now on: it shows there.
+        self.read_spotify_playlists();
+    }
+
     /// Reads a Spotify playlist's songs again, still showing those read.
     fn reread_songs(&mut self, uri: String) {
         match self.state.browse.albums.get(&uri) {

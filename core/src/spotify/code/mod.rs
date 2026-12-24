@@ -188,6 +188,11 @@ pub async fn target(session: &Session, found: &str) -> Result<CodeTarget> {
             let playlist = Playlist::get(session, &parsed)
                 .await
                 .context("playlist not found, or it's private")?;
+            // A link's URI rarely names the owner; Spotify's answer does.
+            let owner = match &playlist.id {
+                SpotifyUri::Playlist { user: Some(user), .. } => Some(user.as_str()),
+                _ => owner,
+            };
             let owner = match owner.filter(|owner| *owner != session.username()) {
                 Some(owner) => Some(super::catalog::display_name(session, owner).await),
                 None => None,

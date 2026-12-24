@@ -157,8 +157,9 @@ pub enum PlaylistsAction {
 /// on all the account's devices.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SyncAction {
-    /// Opens one of the account's Spotify playlists as a tab, by URI and
-    /// name, kept the same as it both ways; or shows it if it's open.
+    /// Opens a Spotify playlist as a tab, by URI and name, kept the same as
+    /// it both ways; or shows it if it's open. One not in the account's
+    /// list (opened from a code or a link) is followed first.
     OpenAsTab(String, String),
     /// Deletes the Spotify playlist of a tab opened from the account's
     /// playlists; the tab stays, as a local one, and UNDO puts it back.

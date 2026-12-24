@@ -881,18 +881,37 @@ pub(super) fn opened_gym(rig: &mut Rig) -> PlaylistId {
     open_gym(rig)
 }
 
-/// "Gym" opened as a tab, whether YOUR SPOTIFY was read or not.
+/// "Gym" opened as a tab, whether YOUR SPOTIFY was read or not (if not,
+/// it's followed first, which changes nothing: it's in the list).
 fn open_gym(rig: &mut Rig) -> PlaylistId {
     rig.sent();
     rig.controller
         .apply(SyncAction::OpenAsTab(MINE.into(), "Gym".into()));
+    let mut sent = rig.sent();
+    if sent
+        .iter()
+        .any(|c| matches!(c, Command::FollowSpotifyPlaylist { .. }))
+    {
+        rig.tell(Event::SpotifyFollowed {
+            playlist: MINE.into(),
+            name: "Gym".into(),
+            result: Ok(()),
+        });
+        sent = rig.sent();
+    }
     let list = rig.controller.state().viewed;
     assert_eq!(rig.controller.state().library.get(list).unwrap().name, "Gym");
     assert_eq!(
         rig.controller.state().sync.get(&list),
         Some(&SyncStatus::Waiting)
     );
-    let job = jobs(rig).pop().expect("read at once");
+    let job = (sent.into_iter())
+        .filter_map(|command| match command {
+            Command::Sync { job, .. } => Some(job),
+            _ => None,
+        })
+        .next_back()
+        .expect("read at once");
     assert_eq!(job.uri, MINE);
     assert!(job.base.is_empty() && job.local.is_empty());
     assert_eq!(job.rename, None);
@@ -1039,6 +1058,70 @@ pub(super) fn opened_theirs(rig: &mut Rig) -> PlaylistId {
         result: Ok(answer),
     });
     list
+}
+
+#[test]
+fn a_playlist_from_a_code_is_followed_then_opens_read_only() {
+    use crate::spotify::code::CodeTarget;
+    let mut rig = Rig::new("code-follow");
+    ready(&mut rig);
+    listed(&mut rig);
+    const CODE: &str = "spotify:playlist:code";
+    rig.controller
+        .apply(BrowseAction::ReadCode(crate::spotify::CodeImage::File(vec![1])));
+    let playlist = SpotifyPlaylist {
+        uri: CODE.into(),
+        name: "Late Night Drive".into(),
+        tracks: 2,
+        owner: Some("Max".into()),
+        private: false,
+    };
+    rig.tell(Event::CodeRead(1, Ok((1, CodeTarget::Playlist(playlist)))));
+    rig.sent();
+    let count = rig.controller.state().library.playlists().len();
+    let open = || SyncAction::OpenAsTab(CODE.into(), "Late Night Drive".into());
+
+    // Not in the account's list: followed first, no tab yet.
+    rig.controller.apply(open());
+    let sent = rig.sent();
+    assert!(sent.iter().any(|c| matches!(c,
+        Command::FollowSpotifyPlaylist { playlist, name }
+            if playlist == CODE && name == "Late Night Drive")));
+    assert!(!sent.iter().any(|c| matches!(c, Command::Sync { .. })));
+    assert_eq!(rig.controller.state().library.playlists().len(), count);
+
+    // Refused: said, and nothing opens.
+    rig.tell(Event::SpotifyFollowed {
+        playlist: CODE.into(),
+        name: "Late Night Drive".into(),
+        result: Err("Spotify didn't follow the playlist".into()),
+    });
+    let state = rig.controller.state();
+    assert_eq!(state.error.as_deref(), Some("Spotify didn't follow the playlist"));
+    assert_eq!(state.library.playlists().len(), count);
+
+    // Followed: it opens, read-only, and the account's list is read again.
+    rig.controller.apply(open());
+    rig.sent();
+    rig.tell(Event::SpotifyFollowed {
+        playlist: CODE.into(),
+        name: "Late Night Drive".into(),
+        result: Ok(()),
+    });
+    let state = rig.controller.state();
+    let tab = state.library.synced(CODE).expect("opened as a tab");
+    assert_eq!(state.viewed, tab.id);
+    assert!(tab.read_only());
+    let id = tab.id;
+    let sent = rig.sent();
+    assert!(sent.iter().any(|c| matches!(c, Command::Sync { .. })));
+    assert!(sent.iter().any(|c| matches!(c, Command::SpotifyPlaylists)));
+
+    // Open already: shown, not followed again.
+    rig.controller.apply(PlaylistsAction::SelectPlaylist(PlaylistId::DEFAULT));
+    rig.controller.apply(open());
+    assert_eq!(rig.controller.state().viewed, id);
+    assert!(!rig.sent().iter().any(|c| matches!(c, Command::FollowSpotifyPlaylist { .. })));
 }
 
 #[test]

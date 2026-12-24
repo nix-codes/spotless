@@ -120,6 +120,8 @@ pub(crate) enum Command {
     },
     /// Puts a playlist taken out back in the account's list.
     RelistSpotifyPlaylist(Unlisted),
+    /// Follows a playlist, by URI and name, to open it as a tab.
+    FollowSpotifyPlaylist { playlist: String, name: String },
     /// An album cover, by image URL.
     Cover(String),
     /// The personal app search signs in with changed (None: no app).
@@ -321,6 +323,13 @@ pub(crate) enum Event {
     SpotifyUnlisted {
         result: Result<Unlisted, String>,
         undo: bool,
+    },
+    /// A playlist followed (or in the account's list already), to open
+    /// as a tab.
+    SpotifyFollowed {
+        playlist: String,
+        name: String,
+        result: Result<(), String>,
     },
     /// Songs copied to a Spotify playlist: its URI, once they are.
     CopiedToSpotify {

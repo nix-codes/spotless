@@ -1,12 +1,12 @@
 //! Someone's Spotify playlist, opened from a Spotify Code: its name, whose
-//! it is, ADD ALL and its songs.
+//! it is, OPEN AS TAB, ADD ALL and its songs.
 
 use egui::{Align, Layout, RichText, Ui};
 
 use super::album::song_from;
 use super::code::opened_code;
 use super::{Nav, note};
-use crate::action::{Actions, BrowseAction};
+use crate::action::{Action, Actions, BrowseAction, SyncAction};
 use crate::ui::View;
 use crate::ui::widgets::{KeyTag, SMALL_HEIGHT, small_action, tip};
 use spotless_core::browse::Loadable;
@@ -90,6 +90,14 @@ pub(super) fn playlist_page(
                     BrowseAction::AddAlbum(uri.to_string())
                 });
             }
+            ui.add_space(4.0);
+            let (label, hint) = open_tab_label(view, uri);
+            let button = tip(small_action(ui, &palette, label, true), hint);
+            if button.key_tag("Ctrl+Enter").clicked() {
+                for action in open_tab(view, uri) {
+                    actions.push(action);
+                }
+            }
         },
     );
     ui.add_space(4.0);
@@ -111,4 +119,39 @@ pub(super) fn playlist_page(
             actions,
         );
     }
+}
+
+/// OPEN AS TAB's label and tip: SHOW TAB once it's open.
+fn open_tab_label(view: &View, uri: &str) -> (&'static str, &'static str) {
+    let browse = view.browse;
+    let theirs = browse.any_playlist(uri).is_some_and(|p| p.owner.is_some());
+    match () {
+        _ if view.library.synced(uri).is_some() => ("SHOW TAB", "Shows its tab (Ctrl+Enter)"),
+        _ if browse.spotify_playlist(uri).is_some() && theirs => (
+            "OPEN AS TAB",
+            "Opens it as a read-only tab, kept the same as it (Ctrl+Enter)",
+        ),
+        _ if browse.spotify_playlist(uri).is_some() => (
+            "OPEN AS TAB",
+            "Opens it as a tab, kept the same as it both ways (Ctrl+Enter)",
+        ),
+        _ if theirs => (
+            "OPEN AS TAB",
+            "Follows it on Spotify and opens it as a read-only tab, kept the same as it (Ctrl+Enter)",
+        ),
+        _ => (
+            "OPEN AS TAB",
+            "Puts it back in your Spotify playlists and opens it as a tab, kept the same as it both ways (Ctrl+Enter)",
+        ),
+    }
+}
+
+/// OPEN AS TAB (and Ctrl+Enter) on this page: the playlist as its tab,
+/// followed first if it isn't in the account's list, Browse closed.
+pub(super) fn open_tab(view: &View, uri: &str) -> Vec<Action> {
+    let Some(playlist) = view.browse.any_playlist(uri) else {
+        return Vec::new();
+    };
+    let open = SyncAction::OpenAsTab(uri.to_string(), playlist.name.clone());
+    vec![Action::Sync(open), BrowseAction::CloseBrowse.into()]
 }

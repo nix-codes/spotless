@@ -562,6 +562,7 @@ impl Worker {
             | Command::PutBackOnSpotify(_)
             | Command::UnlistSpotifyPlaylist { .. }
             | Command::RelistSpotifyPlaylist(_)
+            | Command::FollowSpotifyPlaylist { .. }
             | Command::CopyToSpotify { .. } => self.handle_spotify_lists(command),
             Command::Sync { .. }
             | Command::PutOnSpotify { .. }

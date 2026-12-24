@@ -1,7 +1,7 @@
 //! Writes to the account's Spotify playlists over the librespot session,
 //! as Spotify's own clients do: a new playlist, songs added to the end of
 //! one, songs removed and put back; playlists taken out of the account's
-//! list and put back; and songs liked and un-liked.
+//! list and put back; others' followed; and songs liked and un-liked.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -224,6 +224,49 @@ pub async fn unlist(session: &Session, playlist: &str) -> Result<(usize, Vec<u8>
         .await
         .context("Spotify didn't take the playlist out of your list")?;
     Ok((at, item.write_to_bytes()?))
+}
+
+/// Follows someone's playlist as Spotify's own Follow does: puts it first
+/// in the account's list, kept off the public profile. Nothing changes if
+/// it's in the list already.
+pub async fn follow(session: &Session, playlist: &str) -> Result<()> {
+    let mut from = 0;
+    let root = loop {
+        let bytes = session
+            .spclient()
+            .get_rootlist(from, Some(ROOTLIST_PAGE))
+            .await?;
+        let root = SelectedListContent::parse_from_bytes(&bytes)?;
+        let items = &root.contents.items;
+        if items.iter().any(|i| i.uri() == playlist) {
+            return Ok(());
+        }
+        from += items.len();
+        if items.is_empty() || from >= root.length().max(0) as usize {
+            break root;
+        }
+    };
+    let item = Item {
+        uri: Some(playlist.to_string()),
+        attributes: MessageField::some(ItemAttributes {
+            timestamp: Some(now_ms()),
+            public: Some(false),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let ops = vec![Op {
+        kind: Some(op::Kind::ADD.into()),
+        add: MessageField::some(Add {
+            items: vec![item],
+            add_first: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
+    post_rootlist(session, root.revision.clone(), ops)
+        .await
+        .context("Spotify didn't follow the playlist")
 }
 
 /// Puts a playlist taken out with [`unlist`] back where it was.
